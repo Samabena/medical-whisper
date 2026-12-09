@@ -188,6 +188,21 @@ complètes) ; `stop`/déconnexion en récap sauvegarde aussi en `termine`. Levie
 déclenchement spéculatif, barge-in, backchannel, TTS par phrase, cache de prompt
 (cf. `ARCHITECTURE.md §5`).
 
+**Correction finale (EPIC 15)** : avec `CORRECTOR_BACKEND=openai_compat`, la machine à états
+devient collecte → **correction** → récap → final. La dictée de la session est gardée en mémoire
+(`SessionTranscript`, répliques numérotées par tour). Elle est vidée à la clôture et n'est jamais
+stockée. À la complétion :
+
+1. l'agent dit une phrase d'attente ;
+2. le correcteur relit toute la dictée et **propose** des corrections (contradiction, format,
+   lexique) ;
+3. `application/live/correction.py` **décide** : un champ confiant n'est modifié que si la dictée
+   le justifie (valeur énoncée, mêmes nombres pour un format, simple orthographe pour le lexique) ;
+4. le récap annonce chaque correction retenue (« J'ai corrigé la dose : 500 mg au lieu de 50 mg. ») ;
+5. `awaiting_confirmation`, `final` et le résultat stocké portent `corrections[]`.
+
+Chaque valeur garde le tour qui l'a produite (`FieldValue.source_turn`).
+
 ---
 
 ## 5. API

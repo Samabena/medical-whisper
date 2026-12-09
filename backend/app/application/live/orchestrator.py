@@ -27,7 +27,7 @@ from app.application.live.completion import form_state_to_dict, is_complete
 from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
-from app.application.live.correction import apply_corrections
+from app.application.live.correction import apply_corrections, corrections_to_dicts
 from app.application.live.transcript import SessionTranscript, tag_source_turn
 from app.application.live.recap import (
     build_clarification_request,
@@ -166,7 +166,7 @@ class RunLiveDialogue:
             self._metric_incr(
                 "sessions_completed" if statut == "termine" else "sessions_incomplete"
             )
-            await self._finaliser(conn, state, session, statut)
+            await self._finaliser(conn, state, session, statut, corrections)
 
         async def say(text: str) -> None:
             """Fait prononcer un texte imposé (récap…) ; repli transcript JSON sans TTS."""
@@ -216,7 +216,7 @@ class RunLiveDialogue:
             else:
                 await say(build_confirmation_reprompt(langue))
 
-        async def run_correction() -> None:
+        async def run_correction() -> list[FieldCorrection]:
             """Phase « correction » (LIVE-15.2) : relecture de toute la dictée avant le récap.
 
             Le correcteur propose ; `apply_corrections` décide (un champ confiant n'est
@@ -224,7 +224,7 @@ class RunLiveDialogue:
             """
             nonlocal state
             if self._corrector is None:
-                return
+                return []
             phase["v"] = "correction"
             self._metric_incr("corrections_started")
             await push_context()
@@ -241,6 +241,7 @@ class RunLiveDialogue:
                 corrections.extend(retenues)
                 self._metric_incr("fields_corrected", len(retenues))
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+            return retenues
 
         async def process_user(text: str, *, count_turn: bool = True) -> None:
             """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
@@ -283,12 +284,20 @@ class RunLiveDialogue:
             if is_complete(form, state) and count_turn:
                 # Tous les champs requis sont confiants : on ne clôt PLUS — relecture finale
                 # (correction), puis récapitulatif validé vocalement par l'utilisateur.
-                await run_correction()
+                retenues = await run_correction()
                 phase["v"] = "recap"
                 self._metric_incr("recaps_started")
                 await push_context()
-                recap = build_recap(form, state, langue, variant=recap_n["n"])
-                await conn.send_json({"type": "awaiting_confirmation", "recap": recap})
+                recap = build_recap(
+                    form, state, langue, variant=recap_n["n"], corrections=retenues
+                )
+                await conn.send_json(
+                    {
+                        "type": "awaiting_confirmation",
+                        "recap": recap,
+                        "corrections": corrections_to_dicts(retenues),
+                    }
+                )
                 await say(recap)
             elif count_turn and turns["n"] >= self._max_turns:
                 await finaliser("incomplet")
@@ -478,11 +487,21 @@ class RunLiveDialogue:
             await self._cloturer(conn, agent, session, flags["completed"])
 
     async def _finaliser(
-        self, conn: ClientConnection, state: FormState, session: LiveSession, statut: str
+        self,
+        conn: ClientConnection,
+        state: FormState,
+        session: LiveSession,
+        statut: str,
+        corrections: list[FieldCorrection] | None = None,
     ) -> None:
         payload = form_state_to_dict(state)
-        await self._results.save(session.id, {"statut": statut, "formulaire": payload})
-        await conn.send_json({"type": "final", "statut": statut, "form": payload})
+        liste = corrections_to_dicts(corrections or [])
+        await self._results.save(
+            session.id, {"statut": statut, "formulaire": payload, "corrections": liste}
+        )
+        await conn.send_json(
+            {"type": "final", "statut": statut, "form": payload, "corrections": liste}
+        )
 
     async def _cloturer(self, conn, agent, session: LiveSession, completed: bool) -> None:
         try:

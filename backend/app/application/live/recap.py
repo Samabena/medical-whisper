@@ -9,7 +9,9 @@ Les textes sont destinés au TTS : ponctuation simple, pas de symboles.
 
 from __future__ import annotations
 
-from app.domain.entities import FieldValue, FormDefinition, FormState
+from typing import Sequence
+
+from app.domain.entities import FieldCorrection, FieldValue, FormDefinition, FormState
 from app.domain.value_objects import Language
 
 _AMORCES_FR = (
@@ -51,12 +53,51 @@ def _items(form: FormDefinition, values: dict[str, FieldValue], language: Langua
     return " ; ".join(parts)
 
 
-def build_recap(
-    form: FormDefinition, state: FormState, language: Language, *, variant: int = 0
+def build_corrections_notice(
+    corrections: Sequence[FieldCorrection], form: FormDefinition, language: Language
 ) -> str:
-    """Récapitulatif complet + demande de confirmation, prêt à être prononcé."""
+    """Annonce des corrections de la relecture finale (LIVE-15.4), avant le récapitulatif.
+
+    « J'ai corrigé la dose : 500 mg au lieu de 50 mg. » — une phrase par correction.
+    """
+    labels = {f.name: f.label for f in form.fields}
+    phrases: list[str] = []
+    for c in corrections:
+        label = labels.get(c.champ, c.champ)
+        nouvelle = _formater_valeur(c.nouvelle, language)
+        if c.ancienne is None:
+            phrases.append(
+                f"J'ai complété {label} : {nouvelle}."
+                if language is Language.FR
+                else f"I filled in {label}: {nouvelle}."
+            )
+            continue
+        ancienne = _formater_valeur(c.ancienne, language)
+        phrases.append(
+            f"J'ai corrigé {label} : {nouvelle} au lieu de {ancienne}."
+            if language is Language.FR
+            else f"I corrected {label}: {nouvelle} instead of {ancienne}."
+        )
+    return " ".join(phrases)
+
+
+def build_recap(
+    form: FormDefinition,
+    state: FormState,
+    language: Language,
+    *,
+    variant: int = 0,
+    corrections: Sequence[FieldCorrection] = (),
+) -> str:
+    """Récapitulatif complet + demande de confirmation, prêt à être prononcé.
+
+    Les corrections de la relecture finale sont annoncées en tête : le médecin valide
+    la version corrigée en connaissance de cause.
+    """
     amorces = _AMORCES_FR if language is Language.FR else _AMORCES_EN
-    return amorces[variant % len(amorces)].format(items=_items(form, state.values, language))
+    recap = amorces[variant % len(amorces)].format(items=_items(form, state.values, language))
+    notice = build_corrections_notice(corrections, form, language)
+    return f"{notice} {recap}" if notice else recap
 
 
 def build_correction_ack(

@@ -134,3 +134,17 @@ def apply_corrections(
         valeurs[c.champ] = FieldValue(nouvelle, Confidence.CONFIANT, source_turn=fv.source_turn)
         retenues.append(replace(c, ancienne=fv.valeur, nouvelle=nouvelle))
     return FormState(values=valeurs), retenues
+
+
+def corrections_to_dicts(corrections: list[FieldCorrection]) -> list[dict[str, object]]:
+    """Sérialisation pour le client et le résultat final (`corrections[]`, LIVE-15.4)."""
+    return [
+        {
+            "champ": c.champ,
+            "ancienne": c.ancienne,
+            "nouvelle": c.nouvelle,
+            "type": c.type,
+            "raison": c.raison,
+        }
+        for c in corrections
+    ]

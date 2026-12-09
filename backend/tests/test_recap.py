@@ -89,3 +89,35 @@ def test_contexte_liste_les_manquants_et_consignes():
 def test_contexte_complet_interdit_de_conclure():
     ctx = build_dialogue_context(_form(), _state(), Language.FR)
     assert "n'annonce pas la fin toi-même" in ctx
+
+
+# --- LIVE-15.4 : récap annoté des corrections de la relecture finale ------------------
+def test_recap_annonce_les_corrections_en_tete():
+    from app.domain.entities import FieldCorrection, FieldValue, FormDefinition, FormField, FormState
+    from app.domain.value_objects import Confidence, FieldType, Language
+    from app.application.live.recap import build_corrections_notice, build_recap
+
+    form = FormDefinition(account_id=1, form_id="c", titre="C", fields=[
+        FormField("dose", "la dose", FieldType.STRING),
+        FormField("allergie", "l'allergie", FieldType.STRING),
+    ])
+    state = FormState(values={
+        "dose": FieldValue("500 mg", Confidence.CONFIANT),
+        "allergie": FieldValue("pénicilline", Confidence.CONFIANT),
+    })
+    corrections = [
+        FieldCorrection("dose", "50 mg", "500 mg", "tour 4"),
+        FieldCorrection("allergie", None, "pénicilline"),
+    ]
+    notice = build_corrections_notice(corrections, form, Language.FR)
+    assert notice == (
+        "J'ai corrigé la dose : 500 mg au lieu de 50 mg. J'ai complété l'allergie : pénicilline."
+    )
+    recap = build_recap(form, state, Language.FR, corrections=corrections)
+    assert recap.startswith(notice + " ")
+    assert "500 mg" in recap.split(notice)[1]  # le récap complet suit l'annonce
+    assert build_recap(form, state, Language.FR) == build_recap(
+        form, state, Language.FR, corrections=[]
+    )
+    en = build_corrections_notice(corrections[:1], form, Language.EN)
+    assert en == "I corrected la dose: 500 mg instead of 50 mg."

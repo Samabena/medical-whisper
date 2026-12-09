@@ -205,3 +205,22 @@ async def test_sans_correcteur_comportement_inchange():
     textes = [m.get("text", "") for m in conn.sent_json if m["type"] == "transcript"]
     assert not any("Je relis" in t for t in textes)
     assert "corrections_started" not in metrics.snapshot()["counters"]
+
+
+async def test_resultat_final_porte_la_liste_des_corrections():
+    correcteur = CorrecteurFaux([FieldCorrection("nom", "Kwasi", "Kouassi", "dit plus loin")])
+    conn, results, session, _ = await _dialogue(correcteur, "Le patient s'appelle Kwasi, pardon Kouassi")
+    attente = next(m for m in conn.sent_json if m["type"] == "awaiting_confirmation")
+    assert attente["recap"].startswith("J'ai corrigé Nom : Kouassi au lieu de Kwasi.")
+    attendu = [{"champ": "nom", "ancienne": "Kwasi", "nouvelle": "Kouassi",
+                "type": "contradiction", "raison": "dit plus loin"}]
+    assert attente["corrections"] == attendu
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["corrections"] == attendu
+    assert (await results.get(session.id))["corrections"] == attendu
+
+
+async def test_sans_correction_liste_vide_dans_le_final():
+    conn, results, session, _ = await _dialogue(None)
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["corrections"] == []
