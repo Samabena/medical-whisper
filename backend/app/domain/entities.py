@@ -125,10 +125,15 @@ class UsageRecord:
 
 @dataclass
 class FieldValue:
-    """Valeur extraite d'un champ + sa confiance."""
+    """Valeur extraite d'un champ + sa confiance.
+
+    `source_turn` : numéro du tour de parole d'où vient la valeur (rattachement pour la
+    correction finale et la réécoute du passage, EPIC 15/19). Jamais sérialisé vers le client.
+    """
 
     valeur: object | None = None
     confiance: Confidence = Confidence.MANQUANT
+    source_turn: int | None = None
 
 
 @dataclass

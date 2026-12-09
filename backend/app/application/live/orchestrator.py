@@ -21,11 +21,13 @@ import logging
 import math
 import sys
 import time
+from typing import Callable
 
 from app.application.live.completion import form_state_to_dict, is_complete
 from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
+from app.application.live.transcript import SessionTranscript, tag_source_turn
 from app.application.live.recap import (
     build_clarification_request,
     build_confirmation_reprompt,
@@ -90,6 +92,7 @@ class RunLiveDialogue:
         backchannel: bool = False,
         backchannel_text: str = "D'accord…",
         fallback_timeout_s: float = 10.0,
+        transcript_factory: Callable[[], SessionTranscript] = SessionTranscript,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -105,6 +108,8 @@ class RunLiveDialogue:
         self._backchannel_text = backchannel_text
         # Délai max pour prononcer le message de secours avant clôture (LIVE-12.5).
         self._fallback_timeout_s = fallback_timeout_s
+        # Dictée de la session, en mémoire seulement (LIVE-15.1) ; vidée à la clôture.
+        self._transcript_factory = transcript_factory
 
     def _metric_incr(self, name: str) -> None:
         if self._metrics is not None:
@@ -123,6 +128,7 @@ class RunLiveDialogue:
         language: Language | None = None,
     ) -> None:
         state = FormState()
+        transcript = self._transcript_factory()
         turns = {"n": 0}
         flags = {"completed": False, "finalized": False}
         done = asyncio.Event()
@@ -181,6 +187,7 @@ class RunLiveDialogue:
             nonlocal state
             avant = dict(state.values)
             state = await self._extractor.update(text, form, state, allow_overwrite=True)
+            tag_source_turn(avant, state, turns["n"])
             changed = {
                 nom: fv for nom, fv in state.values.items() if avant.get(nom) != fv
             }
@@ -216,6 +223,7 @@ class RunLiveDialogue:
                     return  # pas de spéculatif en phase récap
                 turns["n"] += 1
                 self._metric_incr("user_turns")
+                transcript.add(turns["n"], "user", text)
                 await process_recap_turn(text)
                 if not done.is_set() and turns["n"] >= self._max_turns:
                     # Plafond atteint APRÈS complétion : les données sont là → « termine ».
@@ -225,8 +233,12 @@ class RunLiveDialogue:
             if count_turn:
                 turns["n"] += 1
                 self._metric_incr("user_turns")
+                transcript.add(turns["n"], "user", text)
             debut = time.perf_counter()
+            avant = dict(state.values)
             state = await self._extractor.update(text, form, state)
+            # Une passe spéculative anticipe le tour à venir (le final le refera).
+            tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
             await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
             self._metric_observe("form_state_latency_ms", (time.perf_counter() - debut) * 1000)
             if is_complete(form, state) and count_turn:
@@ -362,6 +374,10 @@ class RunLiveDialogue:
                         and ev.text.strip() in fallback["text"]
                     ):
                         fallback["started"] = True  # phrase du message de secours (segmenté)
+                    if ev.speaker == "agent" and not fallback["on"]:
+                        # Questions de l'agent gardées : la correction finale lit la dictée
+                        # en contexte (« Quel âge ? — 45 »).
+                        transcript.add(turns["n"], "agent", ev.text)
                     if ev.speaker == "user":
                         if fallback["on"]:
                             continue  # session en cours de clôture : plus de tour utilisateur
@@ -418,6 +434,7 @@ class RunLiveDialogue:
                     await finaliser("termine")
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Finalisation de secours : envoi final impossible (%s)", exc)
+            transcript.clear()  # donnée de santé : rien ne survit à la session
             await self._cloturer(conn, agent, session, flags["completed"])
 
     async def _finaliser(
