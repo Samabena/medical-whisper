@@ -40,6 +40,31 @@ class QueuedEvent:
     coalesce_key: str | None = None
 
 
+class SessionEventsPort(Protocol):
+    """Événements d'une session live publiés vers la plateforme (INT-16.4).
+
+    Appelé par l'orchestrateur ; ne doit jamais casser le dialogue (erreurs absorbées).
+    """
+
+    async def form_updated(
+        self, session_id: str, account_id: int, form_id: str, changes: dict, seq: int
+    ) -> None:
+        """Champs modifiés pendant la dictée : `{champ: {valeur, confiance}}`, `seq` croissant."""
+        ...
+
+    async def session_finished(
+        self,
+        session_id: str,
+        account_id: int,
+        form_id: str,
+        statut: str,
+        form: dict,
+        corrections: list[dict],
+    ) -> None:
+        """Fin de session : « termine » → session.completed, sinon session.incomplete."""
+        ...
+
+
 class WebhookQueuePort(Protocol):
     async def push(self, event: QueuedEvent) -> list[str]:
         """Programme l'événement ; rend les `event_id` remplacés (même `coalesce_key`)."""

@@ -29,10 +29,16 @@ from app.application.ports.repositories import (
     FormRepo,
     SessionRepo,
     UsageRepo,
+    WebhookDeliveryRepo,
+    WebhookEndpointRepo,
 )
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.security import KeyHasher, SecretCipher
-from app.application.ports.webhooks import WebhookQueuePort, WebhookSenderPort
+from app.application.ports.webhooks import (
+    SessionEventsPort,
+    WebhookQueuePort,
+    WebhookSenderPort,
+)
 from app.application.ports.speech_agent import SpeechAgentPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account
@@ -44,6 +50,8 @@ from app.infrastructure.db.repositories import (
     SqlFormRepo,
     SqlSessionRepo,
     SqlUsageRepo,
+    SqlWebhookDeliveryRepo,
+    SqlWebhookEndpointRepo,
 )
 from app.application.forms.extractor import FormExtractor
 from app.infrastructure.cache.memory_rate_limiter import InMemoryRateLimiter
@@ -199,6 +207,26 @@ def session_repo(session: AsyncSession = Depends(db_session)) -> SessionRepo:
 
 def usage_repo(session: AsyncSession = Depends(db_session)) -> UsageRepo:
     return SqlUsageRepo(session)
+
+
+def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> WebhookEndpointRepo:
+    return SqlWebhookEndpointRepo(session)
+
+
+def webhook_delivery_repo(session: AsyncSession = Depends(db_session)) -> WebhookDeliveryRepo:
+    return SqlWebhookDeliveryRepo(session)
+
+
+def session_events(
+    endpoints: WebhookEndpointRepo = Depends(webhook_endpoint_repo),
+    deliveries: WebhookDeliveryRepo = Depends(webhook_delivery_repo),
+) -> SessionEventsPort | None:
+    """Publication des webhooks de session (INT-16.4) ; None si les webhooks sont désactivés."""
+    if not webhooks_enabled():
+        return None
+    from app.application.webhooks.publisher import WebhookPublisher
+
+    return WebhookPublisher(endpoints, deliveries, webhook_queue())
 
 
 # --- Compte courant (auth clé API) ------------------------------------------

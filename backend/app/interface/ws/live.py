@@ -21,6 +21,7 @@ from app.application.ports.replay import ReplayGuard
 from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import SpeechAgentPort
+from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.errors import UnauthorizedError
 from app.infrastructure.config import Settings
@@ -86,6 +87,7 @@ async def live(
     results: SessionResultStore = Depends(deps.result_store),
     extractor: FormExtractorPort = Depends(deps.extractor),
     corrector: FormCorrectorPort | None = Depends(deps.corrector),
+    events: SessionEventsPort | None = Depends(deps.session_events),
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
 ) -> None:
@@ -146,6 +148,7 @@ async def live(
         backchannel=config.backchannel,
         backchannel_text=config.backchannel_text,
         corrector=corrector,
+        events=events,
     )
     try:
         await uc.execute(conn, agent_session, form, session, language=langue)

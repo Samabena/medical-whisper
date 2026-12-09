@@ -42,6 +42,7 @@ from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.repositories import SessionRepo
 from app.application.ports.result_store import SessionResultStore
+from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.speech_agent import (
     LLM_UNAVAILABLE,
     AgentTurnEnd,
@@ -97,6 +98,7 @@ class RunLiveDialogue:
         fallback_timeout_s: float = 10.0,
         transcript_factory: Callable[[], SessionTranscript] = SessionTranscript,
         corrector: FormCorrectorPort | None = None,
+        events: SessionEventsPort | None = None,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -116,6 +118,8 @@ class RunLiveDialogue:
         self._transcript_factory = transcript_factory
         # Correction finale avant le récap (LIVE-15.2) ; None = récap direct (comportement v1).
         self._corrector = corrector
+        # Webhooks vers la plateforme (INT-16.4) ; None = aucun événement publié.
+        self._events = events
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -137,6 +141,7 @@ class RunLiveDialogue:
         transcript = self._transcript_factory()
         corrections: list[FieldCorrection] = []  # retenues par la correction finale
         turn_lock = asyncio.Lock()
+        seq = {"n": 0}  # numéro croissant des form.updated de la session
         turns = {"n": 0}
         flags = {"completed": False, "finalized": False}
         done = asyncio.Event()
@@ -157,6 +162,38 @@ class RunLiveDialogue:
         # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
         fallback: dict[str, object] = {"on": False, "text": "", "started": False, "deadline": None}
 
+        async def publish_finished(statut: str) -> None:
+            """session.completed / session.incomplete vers la plateforme (INT-16.4)."""
+            if self._events is None:
+                return
+            try:
+                await self._events.session_finished(
+                    session.id, session.account_id, form.form_id, statut,
+                    form_state_to_dict(state), corrections_to_dicts(corrections),
+                )
+            except Exception as exc:  # noqa: BLE001 — un webhook ne casse jamais le live
+                logger.warning("Webhook de fin de session non publié : %s", exc)
+
+        async def emit_changes(avant: dict) -> None:
+            """form.updated : champs ajoutés ou modifiés depuis `avant`, `seq` croissant."""
+            if self._events is None:
+                return
+            changes = {
+                nom: {"valeur": fv.valeur, "confiance": fv.confiance.value}
+                for nom, fv in state.values.items()
+                if nom not in avant
+                or (avant[nom].valeur, avant[nom].confiance) != (fv.valeur, fv.confiance)
+            }
+            if not changes:
+                return
+            seq["n"] += 1
+            try:
+                await self._events.form_updated(
+                    session.id, session.account_id, form.form_id, changes, seq["n"]
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Webhook form.updated non publié : %s", exc)
+
         async def finaliser(statut: str) -> None:
             """Sauvegarde + `final` (idempotent : une seule finalisation par session)."""
             if flags["finalized"]:
@@ -167,6 +204,7 @@ class RunLiveDialogue:
                 "sessions_completed" if statut == "termine" else "sessions_incomplete"
             )
             await self._finaliser(conn, state, session, statut, corrections)
+            await publish_finished(statut)
 
         async def say(text: str) -> None:
             """Fait prononcer un texte imposé (récap…) ; repli transcript JSON sans TTS."""
@@ -203,6 +241,7 @@ class RunLiveDialogue:
                 await conn.send_json(
                     {"type": "form_state", "state": form_state_to_dict(state)}
                 )
+                await emit_changes(avant)
                 recap_n["n"] += 1
                 await push_context()
                 await say(build_correction_ack(changed, form, langue))
@@ -236,11 +275,13 @@ class RunLiveDialogue:
                 logger.warning("Correction finale impossible : %s", exc)
                 proposals = []
             self._metric_observe("correction_latency_ms", (time.perf_counter() - debut) * 1000)
+            avant = dict(state.values)
             state, retenues = apply_corrections(form, state, proposals, transcript.as_text())
             if retenues:
                 corrections.extend(retenues)
                 self._metric_incr("fields_corrected", len(retenues))
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+                await emit_changes(avant)  # la plateforme reçoit les valeurs corrigées
             return retenues
 
         async def process_user(text: str, *, count_turn: bool = True) -> None:
@@ -280,6 +321,7 @@ class RunLiveDialogue:
             # Une passe spéculative anticipe le tour à venir (le final le refera).
             tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
             await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+            await emit_changes(avant)
             self._metric_observe("form_state_latency_ms", (time.perf_counter() - debut) * 1000)
             if is_complete(form, state) and count_turn:
                 # Tous les champs requis sont confiants : on ne clôt PLUS — relecture finale
@@ -483,6 +525,9 @@ class RunLiveDialogue:
                     await finaliser("termine")
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Finalisation de secours : envoi final impossible (%s)", exc)
+            if not flags["finalized"]:
+                # Arrêt ou déconnexion en collecte : la plateforme est prévenue (incomplet).
+                await publish_finished("incomplet")
             transcript.clear()  # donnée de santé : rien ne survit à la session
             await self._cloturer(conn, agent, session, flags["completed"])
 
