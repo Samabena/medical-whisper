@@ -34,8 +34,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         settings.default_language,
     )
     # EPIC 7 : warm-up du serveur modèle ici (pré-connexion WebSocket).
+    worker = None
+    from app.interface import deps
+
+    if deps.webhooks_enabled():
+        # Livraison des webhooks et réessais (EPIC 16) — hors requêtes HTTP.
+        from app.infrastructure.webhooks.worker import WebhookWorker, build_sql_tick
+
+        worker = WebhookWorker(
+            build_sql_tick(deps.webhook_queue(), deps.webhook_sender(), deps.secret_cipher()),
+            interval_s=settings.webhook_worker_interval_seconds,
+        )
+        worker.start()
+        logger.info("Webhooks actifs (file %s).", settings.webhook_queue_backend)
     logger.info("Prêt en %.3f s.", time.perf_counter() - debut)
     yield
+    if worker is not None:
+        await worker.stop()
 
 
 def create_app() -> FastAPI:

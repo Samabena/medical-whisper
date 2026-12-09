@@ -31,7 +31,8 @@ from app.application.ports.repositories import (
     UsageRepo,
 )
 from app.application.ports.result_store import SessionResultStore
-from app.application.ports.security import KeyHasher
+from app.application.ports.security import KeyHasher, SecretCipher
+from app.application.ports.webhooks import WebhookQueuePort, WebhookSenderPort
 from app.application.ports.speech_agent import SpeechAgentPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account
@@ -96,6 +97,39 @@ def replay_guard() -> ReplayGuard:
 def extractor() -> FormExtractorPort:
     """Extraction structurée : logique applicative + backend LLM configurable (null/ollama)."""
     return FormExtractor(build_flat_extractor(get_settings()))
+
+
+def webhooks_enabled() -> bool:
+    """Webhooks actifs seulement si la clé de chiffrement des secrets est fournie."""
+    return bool(get_settings().webhook_enc_key)
+
+
+@lru_cache
+def secret_cipher() -> SecretCipher:
+    from app.infrastructure.security.cipher import FernetSecretCipher
+
+    return FernetSecretCipher(get_settings().webhook_enc_key)
+
+
+@lru_cache
+def webhook_queue() -> WebhookQueuePort:
+    s = get_settings()
+    if s.webhook_queue_backend == "redis":
+        from redis.asyncio import Redis
+
+        from app.infrastructure.webhooks.queue import RedisWebhookQueue
+
+        return RedisWebhookQueue(Redis.from_url(s.redis_url))
+    from app.infrastructure.webhooks.queue import InMemoryWebhookQueue
+
+    return InMemoryWebhookQueue()
+
+
+@lru_cache
+def webhook_sender() -> WebhookSenderPort:
+    from app.infrastructure.webhooks.sender import HttpxWebhookSender
+
+    return HttpxWebhookSender()
 
 
 @lru_cache

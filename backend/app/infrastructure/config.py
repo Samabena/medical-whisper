@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     # Clé Fernet de chiffrement des secrets de webhook (EPIC 16), obligatoire pour les activer.
     # Générer : python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     webhook_enc_key: str = ""
+    # File des livraisons : memory (dev, perdue au redémarrage) ou redis (prod, REDIS_URL).
+    webhook_queue_backend: Literal["memory", "redis"] = "memory"
+    webhook_worker_interval_seconds: float = 5.0
 
     # --- Latence du pipeline live (LIVE-7.4) ------------------------------
     # Leviers de réduction de latence, tous désactivables (défauts sûrs). Cf.
