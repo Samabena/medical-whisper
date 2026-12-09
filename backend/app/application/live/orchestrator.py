@@ -28,6 +28,12 @@ from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
+from app.application.live.questions import (
+    QuestionQueue,
+    dictation_over,
+    is_later,
+    uncertain_question,
+)
 from app.application.live.transcript import SessionTranscript, tag_source_turn
 from app.application.live.recap import (
     build_clarification_request,
@@ -57,7 +63,7 @@ from app.application.ports.speech_agent import (
     Transcript,
 )
 from app.domain.entities import FieldCorrection, FormDefinition, FormState, LiveSession
-from app.domain.value_objects import Language, SessionStatus
+from app.domain.value_objects import Confidence, Language, SessionStatus
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +105,9 @@ class RunLiveDialogue:
         transcript_factory: Callable[[], SessionTranscript] = SessionTranscript,
         corrector: FormCorrectorPort | None = None,
         events: SessionEventsPort | None = None,
+        max_questions: int = 0,
+        question_voice_rms: float = 900.0,
+        speech_hold_s: float = 0.6,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -120,6 +129,11 @@ class RunLiveDialogue:
         self._corrector = corrector
         # Webhooks vers la plateforme (INT-16.4) ; None = aucun événement publié.
         self._events = events
+        # Questions de l'agent posées aux pauses (LIVE-17.1) ; 0 = désactivé.
+        self._max_questions = max_questions
+        # « L'utilisateur parle » = trame voisée (RMS ≥ seuil) depuis moins de `speech_hold_s`.
+        self._question_voice_rms = question_voice_rms
+        self._speech_hold_s = speech_hold_s
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -161,6 +175,44 @@ class RunLiveDialogue:
         # `started` : le message a commencé à être prononcé (une réplique déjà en file, ex. un
         # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
         fallback: dict[str, object] = {"on": False, "text": "", "started": False, "deadline": None}
+        # File des questions (LIVE-17.1) : question en attente de réponse (`final` = déjà
+        # reportée une fois) et prise de parole utilisateur (partiel en cours / voix récente).
+        questions = QuestionQueue(self._max_questions)
+        asking: dict[str, object] = {"q": None, "final": False}
+        user_voice = {"partial": False, "last": 0.0}
+
+        def user_speaking() -> bool:
+            recent = time.monotonic() - user_voice["last"] < self._speech_hold_s
+            return bool(user_voice["partial"]) or recent
+
+        async def maybe_ask() -> bool:
+            """Pose UNE question à la pause : jamais pendant que l'utilisateur parle."""
+            if not questions.enabled or done.is_set() or fallback["on"]:
+                return False
+            if phase["v"] != "collecte" or asking["q"] is not None or user_speaking():
+                return False
+            q, final = questions.pop_ready(), False
+            if q is None and dictation_over(form, state, questions):
+                q, final = questions.pop_deferred(), True  # fin de dictée : questions reportées
+            if q is None:
+                return False
+            asking["q"], asking["final"] = q, final
+            self._metric_incr("agent_questions")
+            await conn.send_json(
+                {"type": "agent_question", "champ": q.field, "kind": q.kind, "text": q.text}
+            )
+            await say(q.text)
+            return True
+
+        def queue_questions(avant: dict) -> None:
+            """Champs devenus incertains → question ; champs confiants → questions retirées."""
+            if not questions.enabled:
+                return
+            for nom, fv in state.values.items():
+                if fv.confiance is Confidence.CONFIANT:
+                    questions.discard_field(nom)
+                elif fv.confiance is Confidence.INCERTAIN and avant.get(nom) != fv:
+                    questions.add(uncertain_question(form, nom, langue))
 
         async def publish_finished(statut: str) -> None:
             """session.completed / session.incomplete vers la plateforme (INT-16.4)."""
@@ -311,18 +363,39 @@ class RunLiveDialogue:
                     await finaliser("termine")
                     done.set()
                 return
+            reporte = False
             if count_turn:
                 turns["n"] += 1
                 self._metric_incr("user_turns")
                 transcript.add(turns["n"], "user", text)
-            debut = time.perf_counter()
-            avant = dict(state.values)
-            state = await self._extractor.update(text, form, state)
-            # Une passe spéculative anticipe le tour à venir (le final le refera).
-            tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
-            await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-            await emit_changes(avant)
-            self._metric_observe("form_state_latency_ms", (time.perf_counter() - debut) * 1000)
+                if asking["q"] is not None:  # réponse à la question posée à la pause
+                    q, final = asking["q"], bool(asking["final"])
+                    asking["q"] = None
+                    if is_later(text, langue):
+                        questions.defer(q, final=final)
+                        self._metric_incr("questions_deferred")
+                        reporte = True  # « plus tard » : rien à extraire
+            if not reporte:
+                debut = time.perf_counter()
+                avant = dict(state.values)
+                state = await self._extractor.update(text, form, state)
+                # Une passe spéculative anticipe le tour à venir (le final le refera).
+                tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
+                await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+                await emit_changes(avant)
+                self._metric_observe(
+                    "form_state_latency_ms", (time.perf_counter() - debut) * 1000
+                )
+                if count_turn:
+                    queue_questions(avant)
+            fin_de_dictee = (is_complete(form, state) and questions.has_ready()) or (
+                questions.has_deferred() and dictation_over(form, state, questions)
+            )
+            if count_turn and fin_de_dictee and turns["n"] < self._max_turns:
+                # Fin de dictée : les questions en attente passent avant la correction.
+                await push_context()
+                await maybe_ask()
+                return
             if is_complete(form, state) and count_turn:
                 # Tous les champs requis sont confiants : on ne clôt PLUS — relecture finale
                 # (correction), puis récapitulatif validé vocalement par l'utilisateur.
@@ -346,6 +419,8 @@ class RunLiveDialogue:
                 done.set()
             else:
                 await push_context()
+                if count_turn:
+                    await maybe_ask()
 
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
@@ -396,6 +471,8 @@ class RunLiveDialogue:
                     done.set()
                     return
                 if isinstance(msg, AudioFrame):
+                    if questions.enabled and _rms_pcm16(msg.data) >= self._question_voice_rms:
+                        user_voice["last"] = time.monotonic()  # pas de question pendant la parole
                     # Barge-in VAD (LIVE-7.4) : le micro streame en continu (silence compris),
                     # donc on ne coupe PAS sur une trame brute — sinon l'agent est interrompu
                     # dès son premier mot. On exige N trames « voisées » (énergie > seuil)
@@ -472,6 +549,7 @@ class RunLiveDialogue:
                     if ev.speaker == "user":
                         if fallback["on"]:
                             continue  # session en cours de clôture : plus de tour utilisateur
+                        user_voice["partial"] = not ev.is_final
                         if ev.is_final and ev.text.strip():
                             last_partial["text"] = ""
                             await process_user(ev.text)
@@ -480,6 +558,7 @@ class RunLiveDialogue:
                         elif ev.stable and ev.text.strip():
                             last_partial["text"] = ev.text  # mémorisé pour le spéculatif
                 elif isinstance(ev, SpeechEndpoint):
+                    user_voice["partial"] = False
                     await on_endpoint()
                     if done.is_set():
                         return

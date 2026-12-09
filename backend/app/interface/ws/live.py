@@ -149,6 +149,8 @@ async def live(
         backchannel_text=config.backchannel_text,
         corrector=corrector,
         events=events,
+        max_questions=config.agent_max_questions,
+        question_voice_rms=config.barge_in_rms_threshold,
     )
     try:
         await uc.execute(conn, agent_session, form, session, language=langue)

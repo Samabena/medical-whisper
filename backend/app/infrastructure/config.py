@@ -144,6 +144,9 @@ class Settings(BaseSettings):
     # complètes). Relevé à 20 : la conversation continue après complétion pour le
     # récapitulatif + la validation vocale.
     max_user_turns: int = 20
+    # Questions de l'agent posées aux pauses (champ incertain, épellation…), une à la fois,
+    # « plus tard » = reportée en fin de dictée (LIVE-17.1). 0 = désactivé.
+    agent_max_questions: int = 3
 
     @field_validator("jwt_secret")
     @classmethod
