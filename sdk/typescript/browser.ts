@@ -11,6 +11,10 @@ export interface LiveSession {
   onFormState(cb: (state: FormState) => void): void;
   onAgentAudio(cb: (chunk: ArrayBuffer) => void): void;
   onFinal(cb: (form: Record<string, unknown>) => void): void;
+  /** Réécoute (INNO-19.1) : PCM16 mono du passage d'où vient la valeur, ou null s'il n'est plus en mémoire. */
+  onReplay(cb: (champ: string, pcm: Int16Array | null, sampleRate: number) => void): void;
+  /** Demande la réécoute du passage d'où vient la valeur de champ. */
+  requestReplay(champ: string): void;
   stop(): void;
 }
 
@@ -22,6 +26,7 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
   const formStateCbs: Array<(s: FormState) => void> = [];
   const audioCbs: Array<(c: ArrayBuffer) => void> = [];
   const finalCbs: Array<(f: Record<string, unknown>) => void> = [];
+  const replayCbs: Array<(champ: string, pcm: Int16Array | null, rate: number) => void> = [];
 
   ws.onmessage = (ev) => {
     if (ev.data instanceof ArrayBuffer) {
@@ -31,6 +36,16 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
     const msg = JSON.parse(ev.data);
     if (msg.type === "form_state") formStateCbs.forEach((cb) => cb(msg.state));
     else if (msg.type === "final") finalCbs.forEach((cb) => cb(msg.form));
+    else if (msg.type === "replay_audio") {
+      let pcm: Int16Array | null = null;
+      if (msg.available && msg.audio) {
+        const bin = atob(msg.audio);
+        const bytes = new Uint8Array(bin.length - (bin.length % 2));
+        for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+        pcm = new Int16Array(bytes.buffer);
+      }
+      replayCbs.forEach((cb) => cb(msg.champ, pcm, msg.sample_rate ?? 16000));
+    }
   };
 
   // Capture micro → trames audio 24 kHz vers le serveur.
@@ -52,6 +67,10 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
     onFormState: (cb) => formStateCbs.push(cb),
     onAgentAudio: (cb) => audioCbs.push(cb),
     onFinal: (cb) => finalCbs.push(cb),
+    onReplay: (cb) => replayCbs.push(cb),
+    requestReplay: (champ) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay_request", champ }));
+    },
     stop: () => {
       processor.disconnect();
       source.disconnect();

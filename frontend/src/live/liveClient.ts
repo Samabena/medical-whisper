@@ -12,6 +12,8 @@ export interface LiveHandlers {
   /** Formulaire complet : l'agent récapitule et attend la validation VOCALE de l'utilisateur. */
   onAwaitingConfirmation?: (recap: string) => void;
   onFinal?: (statut: string, form: FormStateMap) => void;
+  /** Réécoute (INNO-19.1) : vailable=false si l'audio du passage n'est plus en mémoire. */
+  onReplay?: (champ: string, available: boolean) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
 }
@@ -19,6 +21,8 @@ export interface LiveHandlers {
 export interface LiveSession {
   endTurn: () => void;
   sendText: (text: string) => void;
+  /** Demande l'audio du tour d'où vient la valeur du champ (réécoute du passage douteux). */
+  requestReplay: (champ: string) => void;
   stop: () => void;
 }
 
@@ -80,6 +84,24 @@ export async function startLive(
     };
   };
 
+  // Réécoute : PCM16 mono du micro (base64), joué tel quel. Rien n'est conservé côté client.
+  const playReplay = (b64: string, rate: number) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length - (bin.length % 2));
+    for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = new Int16Array(bytes.buffer);
+    if (!pcm.length) return;
+    if (!playCtx) playCtx = new AudioContext();
+    if (playCtx.state === "suspended") void playCtx.resume();
+    const buf = playCtx.createBuffer(1, pcm.length, rate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
+    const src = playCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(playCtx.destination);
+    src.start();
+  };
+
   ws.onmessage = (ev) => {
     if (ev.data instanceof ArrayBuffer) {
       void playAgentAudio(ev.data); // voix de l'agent (TTS)
@@ -98,6 +120,10 @@ export async function startLive(
         break;
       case "final":
         handlers.onFinal?.(msg.statut ?? "termine", msg.form);
+        break;
+      case "replay_audio":
+        if (msg.available && msg.audio) playReplay(msg.audio, msg.sample_rate ?? 16000);
+        handlers.onReplay?.(msg.champ, !!msg.available);
         break;
       case "interrupted":
         // Barge-in serveur : l'utilisateur a repris la parole. On coupe immédiatement la
@@ -269,6 +295,9 @@ export async function startLive(
     },
     sendText: (text: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "user_text", text }));
+    },
+    requestReplay: (champ: string) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay_request", champ }));
     },
     stop: () => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stop" }));

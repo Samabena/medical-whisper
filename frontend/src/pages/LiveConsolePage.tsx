@@ -55,6 +55,9 @@ export function LiveConsolePage() {
           setStatus("done");
           toast(statut === "termine" ? "success" : "info", `Session terminée (${statut}).`);
         },
+        onReplay: (_champ, available) => {
+          if (!available) toast("info", "Pas d'audio pour ce passage (saisi au clavier ou plus en mémoire).");
+        },
         onError: (m) => toast("error", m),
         onClose: () => setStatus((s) => (s === "done" ? s : "idle")),
       });
@@ -174,7 +177,19 @@ export function LiveConsolePage() {
                         <div className="field-name">{f.label} {f.required && <span style={{ color: "var(--danger)" }}>*</span>}</div>
                         <div className="field-val">{v?.valeur != null && v.valeur !== "" ? String(v.valeur) : "—"}</div>
                       </div>
-                      <Badge tone={tone as any} dot>{conf}</Badge>
+                      <span className="row" style={{ gap: 6 }}>
+                        {running && v?.valeur != null && conf !== "manquant" && (
+                          <Button
+                            variant="secondary"
+                            className="btn-sm"
+                            title="Réécouter le passage d'où vient cette valeur"
+                            onClick={() => sessionRef.current?.requestReplay(f.name)}
+                          >
+                            <IconPlay size={13} /> Réécouter
+                          </Button>
+                        )}
+                        <Badge tone={tone as any} dot>{conf}</Badge>
+                      </span>
                     </div>
                   );
                 })}

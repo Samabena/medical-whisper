@@ -153,6 +153,12 @@ class Settings(BaseSettings):
     # Recherche phonétique (LEX-18.2) : score minimal pour proposer « Vous voulez dire… ? »
     # (sinon épellation). 0 = désactivée.
     phonetic_threshold: float = 0.78
+    # Réécoute du passage douteux (INNO-19.1) : audio des tours gardé EN MÉMOIRE seulement,
+    # purgé au final. Plafonds en secondes d'audio du micro. 0 = désactivée.
+    replay_buffer_seconds: int = 120
+    replay_turn_seconds: int = 30
+    # Taux du PCM16 mono envoyé par le navigateur (la console rééchantillonne en 16 kHz pour le STT).
+    client_audio_sample_rate: int = 16_000
 
     @field_validator("jwt_secret")
     @classmethod

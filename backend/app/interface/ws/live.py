@@ -152,6 +152,9 @@ async def live(
         max_questions=config.agent_max_questions,
         max_spellings=config.agent_max_spellings,
         lexicon=deps.phonetic_index(),
+        replay_max_bytes=config.replay_buffer_seconds * config.client_audio_sample_rate * 2,
+        replay_turn_bytes=config.replay_turn_seconds * config.client_audio_sample_rate * 2,
+        replay_sample_rate=config.client_audio_sample_rate,
         question_voice_rms=config.barge_in_rms_threshold,
     )
     try:

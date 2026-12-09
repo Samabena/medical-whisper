@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import array
 import asyncio
+import base64
 import logging
 import math
 import sys
 import time
 from typing import Callable
 
+from app.application.live.audio_buffer import AudioBuffer
 from app.application.live.completion import form_state_to_dict, is_complete
 from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
@@ -138,6 +140,9 @@ class RunLiveDialogue:
         speech_hold_s: float = 0.6,
         max_spellings: int = 0,
         lexicon: PhoneticIndex | None = None,
+        replay_max_bytes: int = 0,
+        replay_turn_bytes: int = 0,
+        replay_sample_rate: int = 16_000,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -168,6 +173,10 @@ class RunLiveDialogue:
         self._max_spellings = max_spellings
         # Recherche phonétique dans le lexique (LEX-18.2) ; None = pas de proposition.
         self._lexicon = lexicon
+        # Réécoute du passage douteux (INNO-19.1) : plafonds du tampon audio ; 0 = désactivée.
+        self._replay_max_bytes = replay_max_bytes
+        self._replay_turn_bytes = replay_turn_bytes
+        self._replay_sample_rate = replay_sample_rate  # taux du micro (PCM16 mono du navigateur)
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -212,6 +221,8 @@ class RunLiveDialogue:
         # File des questions (LIVE-17.1) : question en attente de réponse (`final` = déjà
         # reportée une fois) et prise de parole utilisateur (partiel en cours / voix récente).
         questions = QuestionQueue(self._max_questions)
+        # Audio des tours, en mémoire seulement, pour la réécoute (INNO-19.1).
+        audio = AudioBuffer(self._replay_max_bytes, self._replay_turn_bytes)
         asking: dict[str, object] = {"q": None, "final": False}
         user_voice = {"partial": False, "last": 0.0}
 
@@ -419,6 +430,7 @@ class RunLiveDialogue:
                 "sessions_completed" if statut == "termine" else "sessions_incomplete"
             )
             await self._finaliser(conn, state, session, statut, corrections)
+            audio.clear()  # le formulaire est validé : plus rien à réécouter
             await publish_finished(statut)
 
         async def say(text: str) -> None:
@@ -499,6 +511,25 @@ class RunLiveDialogue:
                 await emit_changes(avant)  # la plateforme reçoit les valeurs corrigées
             return retenues
 
+        async def send_replay(champ: str) -> None:
+            """`replay_request {champ}` → `replay_audio` : l'audio du tour d'où vient la valeur."""
+            fv = state.values.get(champ)
+            tour = fv.source_turn if fv is not None else None
+            pcm = audio.get(tour)
+            self._metric_incr("replays_requested")
+            await conn.send_json({
+                "type": "replay_audio", "champ": champ, "turn": tour,
+                "available": pcm is not None, "sample_rate": self._replay_sample_rate,
+                "audio": base64.b64encode(pcm).decode("ascii") if pcm else None,
+            })
+
+        def count_user_turn(text: str) -> None:
+            """Nouveau tour utilisateur : compteur, dictée, et audio du tour mis de côté."""
+            turns["n"] += 1
+            self._metric_incr("user_turns")
+            transcript.add(turns["n"], "user", text)
+            audio.seal(turns["n"])  # réécoute (INNO-19.1) : aligné sur `source_turn`
+
         async def process_user(text: str, *, count_turn: bool = True) -> None:
             """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
             async with turn_lock:
@@ -517,9 +548,7 @@ class RunLiveDialogue:
             if phase["v"] == "recap":
                 if not count_turn:
                     return  # pas de spéculatif en phase récap
-                turns["n"] += 1
-                self._metric_incr("user_turns")
-                transcript.add(turns["n"], "user", text)
+                count_user_turn(text)
                 await process_recap_turn(text)
                 if not done.is_set() and turns["n"] >= self._max_turns:
                     # Plafond atteint APRÈS complétion : les données sont là → « termine ».
@@ -529,9 +558,7 @@ class RunLiveDialogue:
             if phase["v"] == "epellation":
                 if not count_turn:
                     return  # les lettres ne passent pas par l'extracteur
-                turns["n"] += 1
-                self._metric_incr("user_turns")
-                transcript.add(turns["n"], "user", text)
+                count_user_turn(text)
                 if await process_spelling_turn(text):
                     await advance()
                 elif turns["n"] >= self._max_turns:
@@ -542,9 +569,7 @@ class RunLiveDialogue:
             reporte = False
             question_champ: str | None = None
             if count_turn:
-                turns["n"] += 1
-                self._metric_incr("user_turns")
-                transcript.add(turns["n"], "user", text)
+                count_user_turn(text)
                 if asking["q"] is not None:  # réponse à la question posée à la pause
                     q, final = asking["q"], bool(asking["final"])
                     question_champ = q.field
@@ -689,6 +714,7 @@ class RunLiveDialogue:
                     done.set()
                     return
                 if isinstance(msg, AudioFrame):
+                    audio.append(msg.data)
                     if questions.enabled and _rms_pcm16(msg.data) >= self._question_voice_rms:
                         user_voice["last"] = time.monotonic()  # pas de question pendant la parole
                     # Barge-in VAD (LIVE-7.4) : le micro streame en continu (silence compris),
@@ -735,6 +761,8 @@ class RunLiveDialogue:
                             and isinstance(agent, TextDrivenSession)
                         ):
                             await agent.send_user_text(texte)
+                    elif type_ == "replay_request":
+                        await send_replay(str(msg.payload.get("champ", "")))
                     elif type_ == "stop":
                         done.set()
                         return
@@ -831,6 +859,7 @@ class RunLiveDialogue:
                 # Arrêt ou déconnexion en collecte : la plateforme est prévenue (incomplet).
                 await publish_finished("incomplet")
             transcript.clear()  # donnée de santé : rien ne survit à la session
+            audio.clear()
             await self._cloturer(conn, agent, session, flags["completed"])
 
     async def _finaliser(
