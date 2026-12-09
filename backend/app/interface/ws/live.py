@@ -20,7 +20,7 @@ from app.application.ports.metrics import Metrics
 from app.application.ports.replay import ReplayGuard
 from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
-from app.application.ports.speech_agent import SpeechAgentPort
+from app.application.ports.speech_agent import SpeechAgentPort, server_vad_of
 from app.application.coherence.checker import CoherenceChecker
 from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.webhooks import SessionEventsPort
@@ -128,6 +128,12 @@ async def live(
 
     # 4) Ouverture de l'agent vocal (persona/voix/langue résolues).
     await websocket.accept()
+    # Premier message : le mode d'écoute. Avec `server_vad`, le serveur découpe la parole
+    # (Silero) ; le client streame alors le micro en continu, sans filtrer le silence ni
+    # envoyer `end_turn` de lui-même (sinon il couperait les pauses, ex. l'épellation à 1,5 s).
+    await websocket.send_text(
+        json.dumps({"type": "session_config", "server_vad": server_vad_of(agent)})
+    )
     langue = form.langue or account.langue
     from app.application.forms.prompt_builder import build_hotwords, build_persona
 

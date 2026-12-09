@@ -16,7 +16,11 @@ export interface CoherenceAlert {
 }
 
 export interface LiveHandlers {
-  onTranscript?: (speaker: string, text: string) => void;
+  /** Texte d'un tour. `final` = false pour un partiel (agent sandwich, phrase par phrase) ; en
+   *  mode VAD serveur (Omni), le texte de l'utilisateur n'arrive qu'en final, sans partiel. */
+  onTranscript?: (speaker: string, text: string, final: boolean) => void;
+  /** Mode d'écoute annoncé par le serveur à l'ouverture (`session_config`). */
+  onSessionConfig?: (cfg: { serverVad: boolean }) => void;
   onFormState?: (state: FormStateMap) => void;
   /** Formulaire complet : l'agent récapitule et attend la validation VOCALE de l'utilisateur. */
   onAwaitingConfirmation?: (recap: string) => void;
@@ -45,6 +49,8 @@ export async function startLive(
 ): Promise<LiveSession> {
   const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
   ws.binaryType = "arraybuffer";
+  // Faux tant que le serveur n'a pas annoncé `session_config` (serveurs plus anciens : VAD client).
+  let serverVad = false;
 
   // Lecture de la voix de l'agent : le serveur streame du PCM s16le mono BRUT (pas de WAV) au
   // fil de l'eau — plusieurs chunks par phrase. On convertit chaque chunk en AudioBuffer et on
@@ -121,8 +127,16 @@ export async function startLive(
     }
     const msg = JSON.parse(ev.data as string);
     switch (msg.type) {
+      case "session_config":
+        // VAD serveur (Omni / Silero) : on streame le micro en continu et on ne décide plus
+        // seul de la fin de tour. Le serveur tient compte des pauses longues (épellation 1,5 s)
+        // qu'un end_turn client à ~1 s couperait.
+        serverVad = !!msg.server_vad;
+        console.debug(`[vad] mode ${serverVad ? "serveur (streaming continu)" : "client"}`);
+        handlers.onSessionConfig?.({ serverVad });
+        break;
       case "transcript":
-        handlers.onTranscript?.(msg.speaker, msg.text);
+        handlers.onTranscript?.(msg.speaker, msg.text, msg.final !== false);
         break;
       case "form_state":
         handlers.onFormState?.(msg.state);
@@ -200,6 +214,8 @@ export async function startLive(
       let carry = new Float32Array(0); // échantillons restants entre deux blocs
       let readPos = 0; // position de lecture fractionnaire conservée d'un bloc à l'autre
       // --- VAD client : ne streamer que la PAROLE ----------------------------------------
+      // (Mode sandwich / WhisperLive seulement. Si le serveur annonce `server_vad`, tout ce
+      // bloc est court-circuité : le flux part en entier et Silero découpe côté serveur.)
       // Le micro tourne en continu ; envoyer le silence à Whisper le fait HALLUCINER du texte
       // (« Merci. », « Sous-titres… ») → l'agent répond à du vide et le formulaire se remplit
       // de valeurs inventées. On n'émet donc que si l'énergie dépasse un seuil, avec un
@@ -250,6 +266,14 @@ export async function startLive(
           buf[k] = Math.max(-1, Math.min(1, out[k])) * 0x7fff;
         }
         if (!buf.length) return;
+        if (serverVad) {
+          // Le VAD du serveur (Silero) a besoin du flux complet, silences compris : pas de
+          // filtrage, pas de end_turn automatique. Le contexte glissant en attente part d'abord.
+          for (const p of preroll) ws.send(p);
+          preroll = [];
+          ws.send(buf.buffer);
+          return;
+        }
         const energy = rms16(buf);
         // Log de calibration (~1,4 s) : compare l'énergie de ta voix au seuil dans la console.
         if (++vadFrames % 16 === 0) {

@@ -171,6 +171,10 @@ class SpeechAgentPort(Protocol):
 
     `hotwords` (optionnel) = lexique du formulaire transmis au STT pour biaiser la
     reconnaissance (FORM-4.2). Les agents sans STT (stub) l'ignorent.
+
+    Attribut optionnel `server_vad: bool` (lu via `server_vad_of`) : vrai quand l'agent
+    découpe lui-même la parole (VAD du backend, ex. Omni). Le client doit alors streamer le
+    micro en continu, sans filtrer le silence ni envoyer `end_turn` de lui-même.
     """
 
     async def open(
@@ -182,3 +186,8 @@ class SpeechAgentPort(Protocol):
         hotwords: list[str] | None = None,
     ) -> SpeechSession:
         ...
+
+
+def server_vad_of(agent: object) -> bool:
+    """Vrai si l'agent fait la détection de parole côté serveur (attribut `server_vad`)."""
+    return bool(getattr(agent, "server_vad", False))

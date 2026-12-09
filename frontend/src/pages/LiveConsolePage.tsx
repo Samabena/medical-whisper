@@ -29,6 +29,7 @@ export function LiveConsolePage() {
   const [fields, setFields] = useState<FieldDef[]>([]);
   const [utterance, setUtterance] = useState("");
   const [alerts, setAlerts] = useState<CoherenceAlert[]>([]);
+  const [serverVad, setServerVad] = useState<boolean | null>(null);
   const sessionRef = useRef<LiveSession | null>(null);
   const toast = useToast();
 
@@ -48,10 +49,12 @@ export function LiveConsolePage() {
     setTranscript([]);
     setState({});
     setAlerts([]);
+    setServerVad(null);
     try {
       const session = await integrationApi.createSession(apiKey, formId);
       setFields(session.form_schema.fields || []);
       sessionRef.current = await startLive(session.ws_url, session.token, {
+        onSessionConfig: ({ serverVad }) => setServerVad(serverVad),
         onTranscript: (who, text) => text && setTranscript((t) => [...t, { who, text }]),
         onFormState: (s) => setState(s),
         onAwaitingConfirmation: () => {
@@ -132,6 +135,13 @@ export function LiveConsolePage() {
             Mode démo texte : la reconnaissance vocale réelle passe par le serveur STT en ligne de l'équipe.
             Ici, <strong>tape ce que dirait le médecin</strong> dans le champ de conversation pour remplir le formulaire.
           </p>
+          {serverVad !== null && (
+            <p className="subtle mt-2">
+              {serverVad
+                ? "Écoute : détection de parole côté serveur (Silero). Le micro est transmis en continu ; le texte de chaque phrase s'affiche une fois la phrase terminée."
+                : "Écoute : détection de parole dans le navigateur, fin de tour après environ 1 s de silence."}
+            </p>
+          )}
         </div>
       </Card>
 

@@ -13,6 +13,14 @@ export interface LiveSession {
   onFinal(cb: (form: Record<string, unknown>) => void): void;
   /** Réécoute (INNO-19.1) : PCM16 mono du passage d'où vient la valeur, ou null s'il n'est plus en mémoire. */
   onReplay(cb: (champ: string, pcm: Int16Array | null, sampleRate: number) => void): void;
+  /** Texte d'un tour. `final` = false pour un partiel ; en mode VAD serveur (Omni), le texte
+   *  de l'utilisateur arrive seulement en final, phrase par phrase : ne comptez pas sur les partiels. */
+  onTranscript(cb: (speaker: string, text: string, final: boolean) => void): void;
+  /** Mode d'écoute annoncé à l'ouverture (`session_config`). Avec `serverVad`, ne filtrez pas
+   *  le silence et n'envoyez pas `endTurn()` sur un minuteur : le serveur détecte les pauses. */
+  onSessionConfig(cb: (cfg: { serverVad: boolean }) => void): void;
+  /** Fin de tour manuelle (bouton « j'ai fini »). Inutile en mode VAD serveur. */
+  endTurn(): void;
   /** Demande la réécoute du passage d'où vient la valeur de champ. */
   requestReplay(champ: string): void;
   stop(): void;
@@ -61,6 +69,11 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
   const audioCbs: Array<(c: ArrayBuffer) => void> = [];
   const finalCbs: Array<(f: Record<string, unknown>) => void> = [];
   const replayCbs: Array<(champ: string, pcm: Int16Array | null, rate: number) => void> = [];
+  const transcriptCbs: Array<(speaker: string, text: string, final: boolean) => void> = [];
+  const configCbs: Array<(cfg: { serverVad: boolean }) => void> = [];
+  // Annoncée dès l'ouverture, souvent AVANT que l'appelant ne s'abonne (startLiveSession attend
+  // le micro) : on la garde pour la rejouer aux abonnements tardifs.
+  let config: { serverVad: boolean } | null = null;
 
   ws.onmessage = (ev) => {
     if (ev.data instanceof ArrayBuffer) {
@@ -68,7 +81,12 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
       return;
     }
     const msg = JSON.parse(ev.data);
-    if (msg.type === "form_state") formStateCbs.forEach((cb) => cb(msg.state));
+    if (msg.type === "session_config") {
+      config = { serverVad: !!msg.server_vad };
+      configCbs.forEach((cb) => cb(config!));
+    } else if (msg.type === "transcript") {
+      transcriptCbs.forEach((cb) => cb(msg.speaker, msg.text, msg.final !== false));
+    } else if (msg.type === "form_state") formStateCbs.forEach((cb) => cb(msg.state));
     else if (msg.type === "final") finalCbs.forEach((cb) => cb(msg.form));
     else if (msg.type === "replay_audio") {
       let pcm: Int16Array | null = null;
@@ -86,6 +104,9 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
   // Beaucoup de navigateurs ignorent `sampleRate` et capturent au taux matériel (souvent
   // 48 kHz) : on lit le taux réel (ctx.sampleRate) et on rééchantillonne nous-mêmes,
   // comme la console (frontend/src/live/liveClient.ts).
+  // Le flux part EN CONTINU, silences compris : c'est ce qu'attend le VAD serveur (Omni).
+  // echoCancellation est indispensable : sans casque, la voix de l'agent captée par le micro
+  // serait prise pour une reprise de parole et couperait l'agent (barge-in).
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
@@ -106,6 +127,14 @@ export async function startLiveSession(wsUrl: string, token: string): Promise<Li
     onAgentAudio: (cb) => audioCbs.push(cb),
     onFinal: (cb) => finalCbs.push(cb),
     onReplay: (cb) => replayCbs.push(cb),
+    onTranscript: (cb) => transcriptCbs.push(cb),
+    onSessionConfig: (cb) => {
+      configCbs.push(cb);
+      if (config) cb(config);
+    },
+    endTurn: () => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "end_turn" }));
+    },
     requestReplay: (champ) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay_request", champ }));
     },

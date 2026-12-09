@@ -49,6 +49,29 @@ live.onAgentAudio((chunk) => play(chunk));         // voix de l'agent
 // live.stop() pour terminer
 ```
 
+### Compatibilité : détection de parole côté serveur (agent Omni)
+
+Le premier message reçu sur le WebSocket annonce le mode d'écoute :
+
+```json
+{ "type": "session_config", "server_vad": true }
+```
+
+| `server_vad` | Agent | Ce que doit faire votre client |
+|---|---|---|
+| `true` | Omni (Silero côté serveur) | Streamer le micro **en continu, silences compris**. Ne pas filtrer le silence, ne pas envoyer `end_turn` sur un minuteur : le serveur détecte les pauses, y compris les pauses longues d'une épellation (1,5 s). |
+| `false` | sandwich / WhisperLive | Comportement historique : un VAD client et un `end_turn` après un silence restent possibles. |
+
+- **Pas de transcript partiel** en mode `server_vad` : le texte de l'utilisateur arrive en
+  `transcript` final, une fois la phrase terminée (`live.onTranscript(cb)`, 3ᵉ argument
+  `final`). N'affichez pas de « texte en cours de frappe » qui dépendrait des partiels.
+- **Annulation d'écho obligatoire** : ouvrez le micro avec
+  `getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })`.
+  Sans elle, la voix de l'agent captée par les haut-parleurs serait prise pour une reprise de
+  parole et l'agent se couperait lui-même. `startLiveSession` le fait déjà.
+- `startLiveSession` streame déjà en continu : il fonctionne dans les deux modes.
+  `live.onSessionConfig(cb)` rejoue le mode même si vous vous abonnez après l'ouverture.
+
 ## Étape 3 — Récupérer le résultat (votre backend)
 ```python
 result = vtf.get_result(session["session_id"])

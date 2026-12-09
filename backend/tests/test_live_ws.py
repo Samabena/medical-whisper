@@ -108,6 +108,46 @@ def test_dialogue_live_remplit_le_formulaire():
     assert asyncio.run(s.results.get(s.session.id))["formulaire"]["nom"]["valeur"] == "Martin"
 
 
+def test_premier_message_annonce_le_mode_d_ecoute():
+    s = _setup()
+    client = TestClient(s.app)
+    with client.websocket_connect(f"/v1/live/{s.session.id}?token={s.token}") as ws:
+        premier = ws.receive_json()
+        ws.send_text(json.dumps({"type": "stop"}))
+    # Le stub n'a pas de VAD serveur : la console garde son VAD et son end_turn.
+    assert premier == {"type": "session_config", "server_vad": False}
+
+
+def test_agent_omni_demande_le_streaming_continu():
+    s = _setup()
+
+    class AgentVadServeur:
+        server_vad = True
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def open(self, **kw):
+            return await self._inner.open(**kw)
+
+    stub = s.app.dependency_overrides[deps.speech_agent]()
+    s.app.dependency_overrides[deps.speech_agent] = lambda: AgentVadServeur(stub)
+    client = TestClient(s.app)
+    with client.websocket_connect(f"/v1/live/{s.session.id}?token={s.token}") as ws:
+        premier = ws.receive_json()
+        ws.send_text(json.dumps({"type": "stop"}))
+    assert premier == {"type": "session_config", "server_vad": True}
+
+
+def test_omni_speech_agent_declare_le_vad_serveur():
+    from app.application.ports.speech_agent import server_vad_of
+    from app.infrastructure.speech.omni import OmniSpeechAgent
+    from app.infrastructure.speech.stub_agent import StubSpeechAgent as Stub
+
+    assert OmniSpeechAgent.server_vad is True
+    assert server_vad_of(Stub(script=[])) is False
+
+
 def test_jeton_invalide_refuse():
     s = _setup()
     client = TestClient(s.app)

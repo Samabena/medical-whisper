@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, ClassVar
 
 from app.application.forms.prompt_builder import (
     build_spelling_transcription_prompt,
@@ -215,6 +215,10 @@ TermsFn = Callable[[list[str]], list[str]]
 @dataclass
 class OmniSpeechAgent:
     """Fabrique d'agents Omni : VAD + transcripteur Omni + TTS + fabrique de réponses."""
+
+    # Le découpage en phrases se fait ICI (Silero) : le client doit streamer le micro en
+    # continu, sans filtrer le silence ni envoyer `end_turn` (annoncé par `session_config`).
+    server_vad: ClassVar[bool] = True
 
     vad: VadPort
     transcriber: UtteranceTranscriberPort
