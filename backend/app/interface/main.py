@@ -75,12 +75,20 @@ def create_app() -> FastAPI:
 
     enregistrer_handlers(app)
 
-    from app.interface.api import admin, admin_accounts, admin_forms, integration, ops
+    from app.interface.api import (
+        admin,
+        admin_accounts,
+        admin_forms,
+        admin_webhooks,
+        integration,
+        ops,
+    )
     from app.interface.ws import live
 
     app.include_router(integration.router)
     app.include_router(admin.router)
     app.include_router(admin_accounts.router)
+    app.include_router(admin_webhooks.router)
     app.include_router(admin_forms.router)
     app.include_router(ops.router)
     app.include_router(live.router)

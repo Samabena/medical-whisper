@@ -7,6 +7,10 @@ import type {
   KeyCreated,
   Language,
   SessionInfo,
+  Webhook,
+  WebhookDelivery,
+  WebhookEvent,
+  WebhookMode,
 } from "./types";
 
 const ACCESS_KEY = "vtf_access";
@@ -144,4 +148,23 @@ export const integrationApi = {
     }).then(parse),
   listForms: (apiKey: string): Promise<{ form_id: string; titre: string }[]> =>
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),
+};
+
+// --- Webhooks (EPIC 16) ----------------------------------------------------
+const wh = (accountId: number) => `/admin/api/accounts/${accountId}/webhook`;
+export const webhooksApi = {
+  get: (accountId: number): Promise<Webhook | null> => adminFetch(wh(accountId)),
+  save: (
+    accountId: number,
+    data: { url: string; events: WebhookEvent[]; mode: WebhookMode; actif: boolean }
+  ): Promise<Webhook> => adminFetch(wh(accountId), { method: "PUT", body: JSON.stringify(data) }),
+  remove: (accountId: number): Promise<null> => adminFetch(wh(accountId), { method: "DELETE" }),
+  rotateSecret: (accountId: number): Promise<Webhook> =>
+    adminFetch(`${wh(accountId)}/secret`, { method: "POST" }),
+  retirePreviousSecret: (accountId: number): Promise<Webhook> =>
+    adminFetch(`${wh(accountId)}/secret/previous`, { method: "DELETE" }),
+  test: (accountId: number): Promise<{ event_id: string }> =>
+    adminFetch(`${wh(accountId)}/test`, { method: "POST" }),
+  deliveries: (accountId: number): Promise<WebhookDelivery[]> =>
+    adminFetch(`${wh(accountId)}/deliveries`),
 };

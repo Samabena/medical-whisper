@@ -57,3 +57,29 @@ export interface SessionInfo {
   expires_at: string;
   form_schema: { fields: FieldDef[]; titre: string; form_id: string };
 }
+
+// --- Webhooks (EPIC 16) ------------------------------------------------------
+export type WebhookMode = "leger" | "complet";
+export type WebhookEvent = "form.updated" | "session.completed" | "session.incomplete";
+
+export interface Webhook {
+  url: string;
+  events: WebhookEvent[];
+  mode: WebhookMode;
+  actif: boolean;
+  rotation_en_cours: boolean;
+  cree_a: string;
+  secret_en_clair: string | null; // affiché une seule fois (création / régénération)
+}
+
+export interface WebhookDelivery {
+  event_id: string;
+  event_type: string;
+  session_id: string | null;
+  statut: "pending" | "delivered" | "abandoned" | "superseded";
+  tentatives: number;
+  derniere_erreur: string;
+  prochain_essai: string | null;
+  cree_a: string;
+  maj_a: string;
+}
