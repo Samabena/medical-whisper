@@ -97,6 +97,68 @@ def build_hotwords(form: FormDefinition) -> list[str]:
     return hotwords
 
 
+CORRECTION_TYPES = ("contradiction", "format", "lexique")
+
+
+def build_correction_schema(form: FormDefinition) -> dict:
+    """Schéma JSON de la correction finale : liste de corrections sur les champs du formulaire."""
+    return {
+        "type": "object",
+        "properties": {
+            "corrections": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "champ": {"type": "string", "enum": [f.name for f in form.fields]},
+                        "ancienne": {"type": ["string", "number", "boolean", "null"]},
+                        "nouvelle": {"type": ["string", "number", "boolean"]},
+                        "type": {"type": "string", "enum": list(CORRECTION_TYPES)},
+                        "raison": {"type": "string"},
+                    },
+                    "required": ["champ", "ancienne", "nouvelle", "type", "raison"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["corrections"],
+        "additionalProperties": False,
+    }
+
+
+def build_correction_prompt(form: FormDefinition) -> str:
+    """Consigne de la relecture finale (EPIC 15) : cohérence, formats, lexique — sans inventer."""
+    langue = _langue(form)
+    champs = "\n".join(f"- {f.name} : {_description(f, langue)}" for f in form.fields)
+    if langue is Language.FR:
+        return (
+            "Tu relis la dictée complète d'un médecin et le formulaire rempli au fil de l'eau. "
+            "Propose UNIQUEMENT les corrections nécessaires :\n"
+            "- contradiction : la dictée donne plus loin une autre valeur (« pardon, 500 mg ») ; "
+            "la nouvelle valeur doit être celle réellement énoncée ;\n"
+            "- format : normaliser sans changer l'information (date en AAAA-MM-JJ, dose avec "
+            "son unité, nombres en chiffres) ;\n"
+            "- lexique : corriger l'orthographe d'un médicament, d'un diagnostic ou d'un terme "
+            "médical connu.\n"
+            "Ne modifie jamais une valeur que la dictée ne contredit pas. N'invente aucune "
+            "valeur absente de la dictée. Pour chaque correction, donne le champ, l'ancienne "
+            "valeur, la nouvelle, le type et une raison courte. Liste vide si tout est "
+            "cohérent.\n\nChamps :\n" + champs
+        )
+    return (
+        "You review a clinician's complete dictation and the form filled turn by turn. "
+        "Propose ONLY the necessary corrections:\n"
+        "- contradiction: the dictation later states another value; use the value actually "
+        "stated;\n"
+        "- format: normalize without changing the information (date as YYYY-MM-DD, dose with "
+        "unit, numbers as digits);\n"
+        "- lexique: fix the spelling of a known drug, diagnosis or medical term.\n"
+        "Never change a value the dictation does not contradict. Never invent a value absent "
+        "from the dictation. For each correction give the field, old value, new value, type "
+        "and a short reason. Empty list if everything is consistent.\n\nFields:\n" + champs
+    )
+
+
 def build_transcription_prompt(form: FormDefinition, terms: list[str] | None = None) -> str:
     """Consigne de transcription pour un modèle qui ÉCOUTE l'audio (Qwen3-Omni, EPIC 13/14).
 

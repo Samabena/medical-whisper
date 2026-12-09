@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query, WebSocket
 
 from app.application.live.connection import AudioFrame, ClientMessage, Closed, Control
 from app.application.live.orchestrator import RunLiveDialogue
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.replay import ReplayGuard
@@ -84,6 +85,7 @@ async def live(
     agent: SpeechAgentPort = Depends(deps.speech_agent),
     results: SessionResultStore = Depends(deps.result_store),
     extractor: FormExtractorPort = Depends(deps.extractor),
+    corrector: FormCorrectorPort | None = Depends(deps.corrector),
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
 ) -> None:
@@ -143,6 +145,7 @@ async def live(
         barge_in_min_frames=config.barge_in_min_voiced_frames,
         backchannel=config.backchannel,
         backchannel_text=config.backchannel_text,
+        corrector=corrector,
     )
     try:
         await uc.execute(conn, agent_session, form, session, language=langue)

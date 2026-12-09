@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.llm import FlatExtractorPort
 from app.infrastructure.config import Settings
+
+
+def build_corrector(settings: Settings) -> FormCorrectorPort | None:
+    """Correcteur final (EPIC 15) ; None = récap direct, sans relecture."""
+    if settings.corrector_backend == "openai_compat":
+        from app.infrastructure.extraction.openai_corrector import OpenAICompatCorrector
+        from app.infrastructure.llm.factory import build_llm_client
+
+        return OpenAICompatCorrector(
+            build_llm_client(settings), model=settings.llm_extractor_model or None
+        )
+    return None
 
 
 def build_flat_extractor(settings: Settings) -> FlatExtractorPort:

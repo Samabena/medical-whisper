@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.admin.auth import AdminAuthenticator
 from app.application.integration.authenticate import authenticate_api_key
 from app.application.ports.admin_tokens import AdminTokenService
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.rate_limiter import RateLimiter
@@ -45,7 +46,7 @@ from app.infrastructure.db.repositories import (
 )
 from app.application.forms.extractor import FormExtractor
 from app.infrastructure.cache.memory_rate_limiter import InMemoryRateLimiter
-from app.infrastructure.extraction.factory import build_flat_extractor
+from app.infrastructure.extraction.factory import build_corrector, build_flat_extractor
 from app.infrastructure.live.replay_guard import InMemoryReplayGuard
 from app.infrastructure.observability.metrics import InMemoryMetrics
 from app.infrastructure.security.admin_tokens import JwtAdminTokenService
@@ -95,6 +96,12 @@ def replay_guard() -> ReplayGuard:
 def extractor() -> FormExtractorPort:
     """Extraction structurée : logique applicative + backend LLM configurable (null/ollama)."""
     return FormExtractor(build_flat_extractor(get_settings()))
+
+
+@lru_cache
+def corrector() -> FormCorrectorPort | None:
+    """Correcteur final avant le récap (EPIC 15) ; None si CORRECTOR_BACKEND=none."""
+    return build_corrector(get_settings())
 
 
 @lru_cache

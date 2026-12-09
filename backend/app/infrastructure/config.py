@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # ollama  : extraction NL réelle via Ollama (auto-hébergeable, données de santé).
     # openai_compat : extraction via llama-server (Qwen3-Omni, JSON imposé), EPIC 12.
     extractor_backend: Literal["null", "keyword", "ollama", "openai_compat"] = "null"
+    # Correction finale avant le récap (EPIC 15) : none (récap direct) ou openai_compat.
+    corrector_backend: Literal["none", "openai_compat"] = "none"
     ollama_host: str = "https://ollama.com"  # Ollama Cloud (clé API requise)
     ollama_model: str = "gpt-oss:120b-cloud"
     ollama_api_key: str = ""
