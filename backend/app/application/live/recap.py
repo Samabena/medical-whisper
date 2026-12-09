@@ -1,0 +1,86 @@
+"""Récapitulatif vocal déterministe du formulaire (fonctions pures).
+
+Le récapitulatif n'est PAS généré par le LLM : dans un contexte médical, les valeurs
+lues doivent être exactement celles extraites (aucune paraphrase, omission ni
+hallucination), avec une latence nulle et un rendu testable. Le naturel vient de
+variantes d'amorce, choisies par un index fourni par l'orchestrateur (déterministe).
+Les textes sont destinés au TTS : ponctuation simple, pas de symboles.
+"""
+
+from __future__ import annotations
+
+from app.domain.entities import FieldValue, FormDefinition, FormState
+from app.domain.value_objects import Language
+
+_AMORCES_FR = (
+    "Parfait, je pense avoir tout noté. Je récapitule : {items}. "
+    "Est-ce que tout est correct, ou faut-il corriger quelque chose ?",
+    "Très bien, on a fait le tour. Voici ce que j'ai noté : {items}. "
+    "Tout est bon pour vous, ou vous voulez modifier quelque chose ?",
+    "D'accord, je relis ce que j'ai retenu : {items}. "
+    "Je peux valider, ou il y a une correction à faire ?",
+)
+_AMORCES_EN = (
+    "Great, I think I have everything. Let me recap: {items}. "
+    "Is everything correct, or should I change something?",
+    "Alright, we've covered it all. Here is what I noted: {items}. "
+    "Does that all sound right, or would you like to change something?",
+    "Okay, let me read back what I have: {items}. "
+    "Shall I validate, or is there a correction to make?",
+)
+
+
+def _formater_valeur(valeur: object, language: Language) -> str:
+    if isinstance(valeur, bool):
+        if language is Language.FR:
+            return "oui" if valeur else "non"
+        return "yes" if valeur else "no"
+    if isinstance(valeur, (list, tuple)):
+        return ", ".join(str(v) for v in valeur)
+    return str(valeur)
+
+
+def _items(form: FormDefinition, values: dict[str, FieldValue], language: Language) -> str:
+    """« label, valeur » des champs remplis, dans l'ordre du formulaire (lecture TTS)."""
+    parts: list[str] = []
+    for field_ in form.fields:
+        fv = values.get(field_.name)
+        if fv is None or fv.valeur is None:
+            continue
+        parts.append(f"{field_.label}, {_formater_valeur(fv.valeur, language)}")
+    return " ; ".join(parts)
+
+
+def build_recap(
+    form: FormDefinition, state: FormState, language: Language, *, variant: int = 0
+) -> str:
+    """Récapitulatif complet + demande de confirmation, prêt à être prononcé."""
+    amorces = _AMORCES_FR if language is Language.FR else _AMORCES_EN
+    return amorces[variant % len(amorces)].format(items=_items(form, state.values, language))
+
+
+def build_correction_ack(
+    changed: dict[str, FieldValue], form: FormDefinition, language: Language
+) -> str:
+    """Accusé de correction : relit uniquement les champs modifiés puis re-demande."""
+    items = _items(form, changed, language)
+    if language is Language.FR:
+        return f"C'est corrigé : {items}. Est-ce que tout est bon maintenant ?"
+    return f"Got it, I updated: {items}. Is everything good now?"
+
+
+def build_clarification_request(language: Language) -> str:
+    """Réponse quand l'utilisateur infirme sans donner la nouvelle valeur."""
+    if language is Language.FR:
+        return "D'accord, dites-moi ce qu'il faut corriger."
+    return "Alright, tell me what needs to be corrected."
+
+
+def build_confirmation_reprompt(language: Language) -> str:
+    """Relance douce quand la réplique n'est ni une validation, ni une correction."""
+    if language is Language.FR:
+        return (
+            "Est-ce que le formulaire est bon pour vous ? "
+            "Dites oui pour valider, ou indiquez ce qu'il faut corriger."
+        )
+    return "Is the form good for you? Say yes to validate, or tell me what to correct."

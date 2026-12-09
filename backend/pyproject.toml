@@ -47,3 +47,8 @@ target-version = ["py311"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+# Lexique STT (hotwords) : fichiers de données embarqués dans le package installé
+# (indispensable en Docker : `pip install .` sans ces données perdrait les .txt).
+"app.infrastructure.stt.lexicon" = ["*.txt"]

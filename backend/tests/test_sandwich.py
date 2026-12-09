@@ -57,23 +57,39 @@ class FakeConnection:
 
 
 class FakeExtractor:
-    async def update(self, transcript: str, form: FormDefinition, partiel: FormState) -> FormState:
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
         if "Martin" in transcript:
             partiel.values["nom"] = FieldValue("Martin", Confidence.CONFIANT)
         return partiel
 
 
 async def test_sandwich_remplit_le_formulaire_de_bout_en_bout():
+    """Complétion → récap (TTS via say) → validation vocale → final « termine »."""
     form = _form()
     session = LiveSession(account_id=1, form_id="consult")
     sessions = InMemorySessionRepo()
     await sessions.add(session)
     results = InMemorySessionResultStore()
 
-    agent = _sandwich(["le patient s'appelle Martin"], ["Merci, c'est noté."])
+    agent = _sandwich(
+        ["le patient s'appelle Martin", "oui c'est bon"], ["Merci, c'est noté."]
+    )
     agent_session = await agent.open(persona="assistant clinique", voice="fr", language=Language.FR)
 
-    conn = FakeConnection([AudioFrame(b"\x01\x02"), Control({"type": "end_turn"})])
+    conn = FakeConnection(
+        [
+            AudioFrame(b"\x01\x02"),
+            Control({"type": "end_turn"}),
+            Control({"type": "end_turn"}),  # 2e tour : validation vocale
+        ]
+    )
     uc = RunLiveDialogue(
         FakeExtractor(), results, sessions, speculative_trigger=True, backchannel=True
     )
@@ -81,8 +97,11 @@ async def test_sandwich_remplit_le_formulaire_de_bout_en_bout():
 
     # L'audio micro a traversé STT ; l'agent a produit de l'audio (greeting + réponse).
     assert len(conn.sent_audio) >= 1
-    # Backchannel émis (levier de latence), formulaire complété via le sandwich.
+    # Backchannel émis (levier de latence), puis récap annoncé avant le final.
     assert any(m["type"] == "backchannel" for m in conn.sent_json)
+    types = [m["type"] for m in conn.sent_json]
+    assert "awaiting_confirmation" in types
+    assert types.index("awaiting_confirmation") < types.index("final")
     final = next(m for m in conn.sent_json if m["type"] == "final")
     assert final["statut"] == "termine"
     assert final["form"]["nom"]["valeur"] == "Martin"
@@ -150,3 +169,78 @@ async def test_sandwich_mappe_les_evenements_stt_vers_le_port_agent():
     assert agent_texts  # l'agent a parlé
     assert any(isinstance(e, AudioChunk) for e in collected)
     assert any(isinstance(e, AgentTurnEnd) for e in collected)
+
+
+async def test_sandwich_coupe_l_auto_reponse_en_phase_recap():
+    """En phase récap, un final STT n'appelle plus le LLM : l'orchestrateur pilote."""
+    agent = _sandwich(["oui c'est bon"], ["je ne devrais pas être dit"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+
+    collected = []
+
+    async def drain():
+        async for ev in session.events():
+            collected.append(ev)
+
+    task = asyncio.create_task(drain())
+    await asyncio.sleep(0.02)  # laisse l'ouverture s'émettre
+    await session.update_context("état du formulaire", phase="recap")
+    await session.end_user_turn()
+    await asyncio.sleep(0.05)
+    await session.close()
+    await asyncio.wait_for(task, timeout=2)
+
+    # Le transcript utilisateur est bien relayé…
+    assert any(
+        isinstance(e, Transcript) and e.speaker == "user" and e.is_final for e in collected
+    )
+    # …mais AUCUNE réplique scriptée n'a été générée (auto-réponse coupée).
+    agent_texts = [e.text for e in collected if isinstance(e, Transcript) and e.speaker == "agent"]
+    assert "je ne devrais pas être dit" not in agent_texts
+
+
+async def test_sandwich_say_emet_transcript_et_audio():
+    """`say` (récapitulatif imposé) : transcript agent + audio TTS via le flux d'événements."""
+    agent = _sandwich([], [])
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+
+    collected = []
+
+    async def drain():
+        async for ev in session.events():
+            collected.append(ev)
+
+    task = asyncio.create_task(drain())
+    await asyncio.sleep(0.02)
+    await session.say("Je récapitule : Nom, Martin. Tout est bon ?")
+    await asyncio.sleep(0.1)  # laisse la tâche de fond synthétiser
+    await session.close()
+    await asyncio.wait_for(task, timeout=2)
+
+    agent_texts = [e.text for e in collected if isinstance(e, Transcript) and e.speaker == "agent"]
+    assert any("Martin" in t for t in agent_texts)
+    assert any(isinstance(e, AudioChunk) for e in collected)
+    assert any(isinstance(e, AgentTurnEnd) for e in collected)
+
+
+async def test_sandwich_pousse_le_contexte_au_reply_provider():
+    """`update_context` transmet l'état du formulaire au ReplyProvider (message glissant)."""
+
+    class RecordingReply(ScriptedReply):
+        def __post_init__(self) -> None:
+            super().__post_init__()
+            self.contexts: list[str] = []
+
+        def set_context(self, context: str) -> None:
+            self.contexts.append(context)
+
+    reply = RecordingReply(greeting="Bonjour")
+    agent = SandwichSpeechAgent(
+        stt_stream=StubSttStream(utterances=[]),
+        tts=StubTts(),
+        reply_factory=lambda persona, language: reply,
+    )
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+    await session.update_context("Nom : Martin ; Âge : manquant", phase="collecte")
+    await session.close()
+    assert reply.contexts == ["Nom : Martin ; Âge : manquant"]

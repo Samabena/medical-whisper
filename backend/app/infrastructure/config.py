@@ -41,6 +41,16 @@ class Settings(BaseSettings):
     # Taux d'échantillonnage de l'audio entrant (micro). Le front capture en 24 kHz ;
     # WhisperLive attend du 16 kHz ⇒ rééchantillonnage si besoin.
     audio_input_rate: int = 24000
+    # --- Lexique STT global (hotwords : noms africains/ivoiriens + médical) ------
+    # Fusionné aux hotwords dérivés du formulaire (qui restent prioritaires), borné
+    # (fenêtre de prompt Whisper ~224 tokens ⇒ ~100 mots). Fichiers dans
+    # app/infrastructure/stt/lexicon/ (surchargables par STT_LEXICON_DIR).
+    stt_lexicon_enabled: bool = True
+    stt_lexicon_dir: str = ""  # vide ⇒ dossier du package lexicon/
+    stt_hotwords_max_words: int = 100
+    # Prompt de domaine transmis au STT (initial_prompt faster-whisper) — optionnel,
+    # ignoré par un serveur WhisperLive qui ne le supporte pas.
+    stt_initial_prompt: str = ""
     # Filtre confiance d'un final : DÉSACTIVÉ par défaut (0.0). La confiance mesure la certitude
     # de TRANSCRIPTION, pas « silence vs parole » — ce serveur renvoie des probas basses même
     # sur de la vraie parole (medical, accents), donc filtrer là-dessus supprime de vrais tours.
@@ -110,8 +120,11 @@ class Settings(BaseSettings):
     session_token_ttl_seconds: int = 60
     # Rétention courte du formulaire final (donnée de santé) avant purge.
     result_retention_seconds: int = 600
-    # Garde-fou anti-boucle : nombre max de tours de parole avant clôture « incomplet ».
-    max_user_turns: int = 12
+    # Garde-fou anti-boucle : nombre max de tours de parole avant clôture forcée
+    # (« incomplet » en phase collecte ; « termine » en phase récap, les données étant
+    # complètes). Relevé à 20 : la conversation continue après complétion pour le
+    # récapitulatif + la validation vocale.
+    max_user_turns: int = 20
 
     @field_validator("jwt_secret")
     @classmethod

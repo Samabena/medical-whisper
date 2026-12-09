@@ -74,6 +74,8 @@ class SandwichSpeechSession:
         self._out: asyncio.Queue[SpeechEvent | None] = asyncio.Queue()
         self._reply_lock = asyncio.Lock()
         self._closed = False
+        self._phase = "collecte"  # « recap » = dialogue piloté par l'orchestrateur
+        self._says: set[asyncio.Task] = set()  # répliques imposées (`say`) en cours
         self._pump = asyncio.create_task(self._pump_stt())
         self._opening = asyncio.create_task(self._dire(self.reply.opening()))
 
@@ -115,7 +117,10 @@ class SandwichSpeechSession:
                 elif isinstance(ev, SttFinal):
                     if ev.text.strip():
                         await self._out.put(Transcript(ev.text, "user", is_final=True))
-                        await self._dire(self.reply.reply(ev.text))
+                        # En phase récap, l'orchestrateur pilote le dialogue
+                        # (récap/corrections/validation) : pas d'auto-réponse LLM.
+                        if self._phase != "recap":
+                            await self._dire(self.reply.reply(ev.text))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -130,6 +135,28 @@ class SandwichSpeechSession:
     async def end_user_turn(self) -> None:
         await self.stt.end_turn()
 
+    # --- Capacités optionnelles (ContextAwareSession / SpeakDirectSession) ---
+    async def update_context(self, context: str, *, phase: str) -> None:
+        """Pousse l'état du formulaire au LLM et mémorise la phase du dialogue."""
+        self._phase = phase
+        setter = getattr(self.reply, "set_context", None)
+        if setter is not None:
+            setter(context)
+
+    async def say(self, text: str) -> None:
+        """Prononce un texte imposé (récapitulatif…) : transcript + TTS, hors LLM.
+
+        Lancé en tâche de fond pour ne pas bloquer la boucle d'événements de
+        l'orchestrateur pendant la synthèse ; `_reply_lock` (dans `_dire`) sérialise
+        avec une éventuelle réplique LLM en cours."""
+
+        async def _once() -> AsyncIterator[str]:
+            yield text
+
+        tache = asyncio.create_task(self._dire(_once()))
+        self._says.add(tache)
+        tache.add_done_callback(self._says.discard)
+
     async def events(self) -> AsyncIterator[SpeechEvent]:
         while True:
             ev = await self._out.get()
@@ -139,10 +166,11 @@ class SandwichSpeechSession:
 
     async def close(self) -> None:
         self._closed = True
-        for tache in (self._pump, self._opening):
+        taches = [self._pump, self._opening, *self._says]
+        for tache in taches:
             if not tache.done():
                 tache.cancel()
-        await asyncio.gather(self._pump, self._opening, return_exceptions=True)
+        await asyncio.gather(*taches, return_exceptions=True)
         await self.stt.close()
         await self._out.put(None)
 

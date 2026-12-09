@@ -145,7 +145,7 @@ async def live(
         backchannel_text=config.backchannel_text,
     )
     try:
-        await uc.execute(conn, agent_session, form, session)
+        await uc.execute(conn, agent_session, form, session, language=langue)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Erreur dialogue live %s", session_id)
         try:

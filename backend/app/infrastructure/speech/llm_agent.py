@@ -24,27 +24,9 @@ from app.application.ports.speech_agent import (
     Transcript,
 )
 from app.domain.value_objects import Language
+from app.infrastructure.speech.prompts import amorce_ouverture, cadre_systeme
 
 logger = logging.getLogger(__name__)
-
-
-def _system_prompt(persona: str, language: Language) -> str:
-    """Persona du formulaire + cadrage conversationnel (réponses courtes, une question)."""
-    if language is Language.FR:
-        cadre = (
-            "\n\nTu mènes une conversation parlée, naturelle et chaleureuse. Réponds en "
-            "1 à 2 phrases maximum, pose une seule question à la fois et ne récite jamais "
-            "tout le formulaire. N'invente aucune donnée. Quand les informations requises "
-            "semblent recueillies, remercie brièvement et conclus."
-        )
-    else:
-        cadre = (
-            "\n\nYou lead a spoken, natural and warm conversation. Reply in at most 1-2 "
-            "sentences, ask a single question at a time and never recite the whole form. "
-            "Do not invent any data. Once the required information seems collected, thank "
-            "the user briefly and conclude."
-        )
-    return persona + cadre
 
 
 @dataclass
@@ -60,9 +42,11 @@ class LlmSpeechSession:
     def __post_init__(self) -> None:
         self._queue: asyncio.Queue[SpeechEvent | None] = asyncio.Queue()
         self._messages: list[dict[str, str]] = [
-            {"role": "system", "content": _system_prompt(self.persona, self.language)}
+            # Mode texte : pas de consignes TTS (le rendu testé est textuel).
+            {"role": "system", "content": cadre_systeme(self.persona, self.language, tts=False)}
         ]
         self._closed = False
+        self._ctx_idx: int | None = None  # index du message système glissant (contexte)
 
     async def _repondre(self, user_text: str | None) -> None:
         """Ajoute éventuellement le tour utilisateur, interroge le LLM, émet la réponse agent."""
@@ -85,11 +69,7 @@ class LlmSpeechSession:
 
     async def _ouvrir(self) -> None:
         """Tour d'ouverture : l'agent salue et pose sa première question (sans tour user)."""
-        amorce = (
-            "Commence la conversation : salue brièvement et pose ta première question."
-            if self.language is Language.FR
-            else "Start the conversation: greet briefly and ask your first question."
-        )
+        amorce = amorce_ouverture(self.language)
         await self._repondre(amorce)
         # L'amorce est une consigne interne, pas un vrai tour utilisateur : on la retire
         # de l'historique pour ne pas polluer le contexte des tours suivants.
@@ -102,6 +82,24 @@ class LlmSpeechSession:
         if self._closed or not text.strip():
             return
         await self._repondre(text)
+
+    # --- Capacités optionnelles (ContextAwareSession / SpeakDirectSession) ---
+    async def update_context(self, context: str, *, phase: str) -> None:
+        """État du formulaire → message système GLISSANT (remplacé, jamais empilé)."""
+        msg = {"role": "system", "content": context}
+        if self._ctx_idx is None:
+            self._ctx_idx = 1  # juste après la persona
+            self._messages.insert(self._ctx_idx, msg)
+        else:
+            self._messages[self._ctx_idx] = msg
+
+    async def say(self, text: str) -> None:
+        """Émet un texte imposé (récapitulatif…) comme réplique agent, hors LLM.
+
+        Ajouté à l'historique assistant pour que le LLM sache que le récap a été dit."""
+        self._messages.append({"role": "assistant", "content": text})
+        await self._queue.put(Transcript(text, "agent", is_final=True))
+        await self._queue.put(AgentTurnEnd())
 
     async def end_user_turn(self) -> None:
         # Pilotage par texte (`user_text`) : la fin de tour micro n'a pas de sens ici.

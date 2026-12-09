@@ -1,6 +1,7 @@
 // Petite librairie de composants UI réutilisables.
+import { useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { IconX } from "./Icons";
+import { IconCheck, IconCopy, IconX } from "./Icons";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg";
@@ -153,6 +154,56 @@ export function Loading({ label = "Chargement…" }: { label?: string }) {
   return (
     <div className="loading-row">
       <span className="spinner" /> {label}
+    </div>
+  );
+}
+
+export function CodeBlock({ language, code }: { language?: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    });
+  };
+  return (
+    <div className="codeblock">
+      <div className="codeblock-header">
+        <span className="codeblock-lang">{language ?? "code"}</span>
+        <button type="button" className="icon-btn" onClick={copy} aria-label="Copier">
+          {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+export function Tabs({
+  tabs,
+  active,
+  onChange,
+}: {
+  tabs: { key: string; label: ReactNode }[];
+  active: string;
+  onChange: (key: string) => void;
+}) {
+  return (
+    <div className="tabs" role="tablist">
+      {tabs.map((t) => (
+        <button
+          key={t.key}
+          type="button"
+          role="tab"
+          aria-selected={t.key === active}
+          className={`tab ${t.key === active ? "active" : ""}`}
+          onClick={() => onChange(t.key)}
+        >
+          {t.label}
+        </button>
+      ))}
     </div>
   );
 }

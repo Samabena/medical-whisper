@@ -5,8 +5,12 @@ Deux boucles concurrentes :
 - `from_agent`  : audio agent → client ; transcript → client + extracteur → `form_state`.
 
 Un tour utilisateur (qu'il vienne de la voix transcrite OU d'un message texte de test)
-est traité par `process_user` : extraction, émission `form_state`, détection de
-complétion. La première boucle qui se termine arrête proprement l'autre.
+est traité par `process_user` : extraction, émission `form_state`, machine à états
+`collecte → recap`. La complétion des champs requis ne CLÔT PLUS la session : elle fait
+passer en phase récapitulatif (l'agent relit les valeurs et demande confirmation) ; seule
+la VALIDATION VOCALE de l'utilisateur (« oui c'est bon ») déclenche le `final`. En phase
+récap, les corrections peuvent écraser un champ déjà confiant (`allow_overwrite`).
+La première boucle qui se termine arrête proprement l'autre.
 """
 
 from __future__ import annotations
@@ -19,7 +23,15 @@ import sys
 import time
 
 from app.application.live.completion import form_state_to_dict, is_complete
+from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
+from app.application.live.context import build_dialogue_context
+from app.application.live.recap import (
+    build_clarification_request,
+    build_confirmation_reprompt,
+    build_correction_ack,
+    build_recap,
+)
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.repositories import SessionRepo
@@ -28,6 +40,8 @@ from app.application.ports.speech_agent import (
     AgentTurnEnd,
     AudioChunk,
     Backchannel,
+    ContextAwareSession,
+    SpeakDirectSession,
     SpeechEndpoint,
     SpeechError,
     SpeechSession,
@@ -35,7 +49,7 @@ from app.application.ports.speech_agent import (
     Transcript,
 )
 from app.domain.entities import FormDefinition, FormState, LiveSession
-from app.domain.value_objects import SessionStatus
+from app.domain.value_objects import Language, SessionStatus
 
 logger = logging.getLogger(__name__)
 
@@ -101,11 +115,17 @@ class RunLiveDialogue:
         agent: SpeechSession,
         form: FormDefinition,
         session: LiveSession,
+        language: Language | None = None,
     ) -> None:
         state = FormState()
         turns = {"n": 0}
-        flags = {"completed": False}
+        flags = {"completed": False, "finalized": False}
         done = asyncio.Event()
+        # Phase du dialogue : « collecte » puis « recap » (récapitulatif + confirmation).
+        phase = {"v": "collecte"}
+        # Compteur de récaps/corrections (fait tourner les variantes d'amorce).
+        recap_n = {"n": 0}
+        langue = language or form.langue or Language.FR
         # Dernier partiel utilisateur « stable » (pour le déclenchement spéculatif).
         last_partial = {"text": ""}
         # Suivi de la prise de parole de l'agent (pour le barge-in) et timing endpoint.
@@ -114,14 +134,84 @@ class RunLiveDialogue:
         voiced = {"n": 0}
         timing: dict[str, float | None] = {"endpoint": None}
 
+        async def finaliser(statut: str) -> None:
+            """Sauvegarde + `final` (idempotent : une seule finalisation par session)."""
+            if flags["finalized"]:
+                return
+            flags["finalized"] = True
+            flags["completed"] = statut == "termine"
+            self._metric_incr(
+                "sessions_completed" if statut == "termine" else "sessions_incomplete"
+            )
+            await self._finaliser(conn, state, session, statut)
+
+        async def say(text: str) -> None:
+            """Fait prononcer un texte imposé (récap…) ; repli transcript JSON sans TTS."""
+            if isinstance(agent, SpeakDirectSession):
+                await agent.say(text)
+            else:
+                await conn.send_json(
+                    {"type": "transcript", "speaker": "agent", "text": text, "final": True}
+                )
+
+        async def push_context() -> None:
+            """Pousse l'état du formulaire au LLM agent (message système glissant)."""
+            if isinstance(agent, ContextAwareSession):
+                await agent.update_context(
+                    build_dialogue_context(form, state, langue), phase=phase["v"]
+                )
+
+        async def process_recap_turn(text: str) -> None:
+            """Tour utilisateur en phase récap : correction OU validation vocale.
+
+            On extrait d'abord (`allow_overwrite=True` : une correction peut écraser un
+            champ confiant). Si l'état a changé, c'est une correction — le « oui » d'un
+            « oui, mais… » n'est jamais pris pour une validation. Sinon seulement, on
+            classe l'intention (confirme / infirme / autre).
+            """
+            nonlocal state
+            avant = dict(state.values)
+            state = await self._extractor.update(text, form, state, allow_overwrite=True)
+            changed = {
+                nom: fv for nom, fv in state.values.items() if avant.get(nom) != fv
+            }
+            if changed:
+                await conn.send_json(
+                    {"type": "form_state", "state": form_state_to_dict(state)}
+                )
+                recap_n["n"] += 1
+                await push_context()
+                await say(build_correction_ack(changed, form, langue))
+                return
+            intent = detect_intent(text, langue)
+            if intent == "confirme":
+                await finaliser("termine")
+                done.set()
+            elif intent == "infirme":
+                await say(build_clarification_request(langue))
+            else:
+                await say(build_confirmation_reprompt(langue))
+
         async def process_user(text: str, *, count_turn: bool = True) -> None:
-            """Extrait, émet `form_state`, teste la complétion.
+            """Extrait, émet `form_state`, fait avancer la machine à états.
 
             `count_turn=False` pour une passe **spéculative** (sur partiel stable) : on
             n'incrémente pas le compteur de tours ; le final ré-extrait (fusion idempotente).
+            Une passe spéculative ne change JAMAIS de phase (le final referait le même tour).
             """
             nonlocal state
             if done.is_set() or not text.strip():
+                return
+            if phase["v"] == "recap":
+                if not count_turn:
+                    return  # pas de spéculatif en phase récap
+                turns["n"] += 1
+                self._metric_incr("user_turns")
+                await process_recap_turn(text)
+                if not done.is_set() and turns["n"] >= self._max_turns:
+                    # Plafond atteint APRÈS complétion : les données sont là → « termine ».
+                    await finaliser("termine")
+                    done.set()
                 return
             if count_turn:
                 turns["n"] += 1
@@ -130,15 +220,20 @@ class RunLiveDialogue:
             state = await self._extractor.update(text, form, state)
             await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
             self._metric_observe("form_state_latency_ms", (time.perf_counter() - debut) * 1000)
-            if is_complete(form, state):
-                await self._finaliser(conn, state, session, "termine")
-                flags["completed"] = True
-                self._metric_incr("sessions_completed")
-                done.set()
+            if is_complete(form, state) and count_turn:
+                # Tous les champs requis sont confiants : on ne clôt PLUS — on passe en
+                # phase récapitulatif et c'est l'utilisateur qui validera vocalement.
+                phase["v"] = "recap"
+                self._metric_incr("recaps_started")
+                await push_context()
+                recap = build_recap(form, state, langue, variant=recap_n["n"])
+                await conn.send_json({"type": "awaiting_confirmation", "recap": recap})
+                await say(recap)
             elif count_turn and turns["n"] >= self._max_turns:
-                await self._finaliser(conn, state, session, "incomplet")
-                self._metric_incr("sessions_incomplete")
+                await finaliser("incomplet")
                 done.set()
+            else:
+                await push_context()
 
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
@@ -192,7 +287,9 @@ class RunLiveDialogue:
                             return
                         # Agent conversationnel texte (dev) : il répond à la réplique tapée.
                         # Sa réponse arrive de façon asynchrone via la boucle `from_agent`.
-                        if isinstance(agent, TextDrivenSession):
+                        # En phase récap, le dialogue est piloté par l'orchestrateur
+                        # (récap/corrections/validation) : pas d'auto-réponse LLM.
+                        if phase["v"] == "collecte" and isinstance(agent, TextDrivenSession):
                             await agent.send_user_text(texte)
                     elif type_ == "stop":
                         done.set()
@@ -250,6 +347,14 @@ class RunLiveDialogue:
                 if not t.done():
                     t.cancel()
             await asyncio.gather(t_in, t_out, return_exceptions=True)
+            # Finalisation de secours : `stop`/déconnexion PENDANT le récap — le
+            # formulaire est complet, on sauvegarde en « termine » plutôt que de perdre
+            # les données (le `final` peut échouer si la connexion est déjà fermée).
+            if phase["v"] == "recap" and not flags["finalized"]:
+                try:
+                    await finaliser("termine")
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Finalisation de secours : envoi final impossible (%s)", exc)
             await self._cloturer(conn, agent, session, flags["completed"])
 
     async def _finaliser(

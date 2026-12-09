@@ -17,41 +17,21 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Protocol, runtime_checkable
 
 from app.domain.value_objects import Language
+from app.infrastructure.speech.prompts import amorce_ouverture, cadre_systeme
 
 logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
 class ReplyProvider(Protocol):
-    """Génère, en flux, l'ouverture puis les répliques de l'agent."""
+    """Génère, en flux, l'ouverture puis les répliques de l'agent.
+
+    Peut aussi exposer `set_context(context: str)` (optionnel, détecté par getattr) :
+    l'état courant du formulaire y est poussé comme message système GLISSANT.
+    """
 
     def opening(self) -> AsyncIterator[str]: ...
     def reply(self, user_text: str) -> AsyncIterator[str]: ...
-
-
-def _cadre_systeme(persona: str, language: Language) -> str:
-    if language is Language.FR:
-        cadre = (
-            "\n\nTu mènes une conversation parlée, naturelle et chaleureuse. Réponds en "
-            "1 à 2 phrases maximum, pose une seule question à la fois et ne récite jamais "
-            "tout le formulaire. N'invente aucune donnée. Quand les informations requises "
-            "semblent recueillies, remercie brièvement et conclus."
-            "\n\nIMPORTANT : ta réponse est lue à voix haute. Écris UNIQUEMENT du texte "
-            "parlé en français, sans aucun symbole, markdown, puce, dièse, astérisque, "
-            "arobase, émoji ni mise en forme. Écris les nombres et unités en toutes lettres "
-            "si possible. Une seule phrase parlée, prête à être prononcée."
-        )
-    else:
-        cadre = (
-            "\n\nYou lead a spoken, natural and warm conversation. Reply in at most 1-2 "
-            "sentences, ask a single question at a time and never recite the whole form. "
-            "Do not invent any data. Once the required information seems collected, thank "
-            "the user briefly and conclude."
-            "\n\nIMPORTANT: your reply is read aloud. Write ONLY spoken text, with no "
-            "symbols, markdown, bullets, hashes, asterisks, at-signs, emojis or formatting. "
-            "A single spoken sentence, ready to be pronounced."
-        )
-    return persona + cadre
 
 
 @dataclass
@@ -63,6 +43,9 @@ class ScriptedReply:
 
     def __post_init__(self) -> None:
         self._idx = 0
+
+    def set_context(self, context: str) -> None:  # pas de LLM : contexte ignoré
+        return
 
     async def opening(self) -> AsyncIterator[str]:
         yield self.greeting
@@ -93,8 +76,18 @@ class OllamaStreamingReply:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else None
         self._client = AsyncClient(host=self.host, headers=headers)
         self._messages: list[dict[str, str]] = [
-            {"role": "system", "content": _cadre_systeme(self.persona, self.language)}
+            {"role": "system", "content": cadre_systeme(self.persona, self.language)}
         ]
+        self._ctx_idx: int | None = None  # index du message système glissant (contexte)
+
+    def set_context(self, context: str) -> None:
+        """État du formulaire → message système GLISSANT (remplacé, jamais empilé)."""
+        msg = {"role": "system", "content": context}
+        if self._ctx_idx is None:
+            self._ctx_idx = 1  # juste après la persona
+            self._messages.insert(self._ctx_idx, msg)
+        else:
+            self._messages[self._ctx_idx] = msg
 
     async def _stream(self, consigne: str) -> AsyncIterator[str]:
         self._messages.append({"role": "user", "content": consigne})
@@ -116,11 +109,7 @@ class OllamaStreamingReply:
         self._messages.append({"role": "assistant", "content": "".join(morceaux)})
 
     async def opening(self) -> AsyncIterator[str]:
-        amorce = (
-            "Commence la conversation : salue brièvement et pose ta première question."
-            if self.language is Language.FR
-            else "Start the conversation: greet briefly and ask your first question."
-        )
+        amorce = amorce_ouverture(self.language)
         async for bout in self._stream(amorce):
             yield bout
         # L'amorce est une consigne interne : on la retire de l'historique.

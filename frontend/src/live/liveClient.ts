@@ -9,6 +9,8 @@ export interface FormStateMap {
 export interface LiveHandlers {
   onTranscript?: (speaker: string, text: string) => void;
   onFormState?: (state: FormStateMap) => void;
+  /** Formulaire complet : l'agent récapitule et attend la validation VOCALE de l'utilisateur. */
+  onAwaitingConfirmation?: (recap: string) => void;
   onFinal?: (statut: string, form: FormStateMap) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
@@ -91,6 +93,9 @@ export async function startLive(
       case "form_state":
         handlers.onFormState?.(msg.state);
         break;
+      case "awaiting_confirmation":
+        handlers.onAwaitingConfirmation?.(msg.recap ?? "");
+        break;
       case "final":
         handlers.onFinal?.(msg.statut ?? "termine", msg.form);
         break;
@@ -162,8 +167,15 @@ export async function startLive(
       // les deux sans couper la voix. ↑ = moins sensible (risque de couper la parole).
       const VAD_RMS = 300;
       const PREROLL_FRAMES = 4; // ~0,3 s de contexte envoyé quand la parole démarre
-      const HANGOVER_FRAMES = 10; // ~0,85 s encore envoyés après la fin de parole
+      const HANGOVER_FRAMES = 10; // ~0,85 s encore envoyés après la fin de parole (contexte STT)
+      // Fin de tour : distincte du hangover. Le hangover ne sert qu'à envoyer un peu de silence
+      // de queue au STT ; le end_turn (finalisation immédiate) ne doit partir qu'après une VRAIE
+      // pause — sinon une hésitation au milieu d'une phrase coupe l'utilisateur et l'agent embraie.
+      // ~1,0 s de silence CONTINU depuis la dernière parole. ↑ = tolère des pauses plus longues.
+      const END_TURN_SILENCE_FRAMES = 12; // ~1,0 s (chaque frame ≈ 85 ms)
       let hangover = 0;
+      let silence = 0; // frames sous le seuil consécutives depuis la dernière parole
+      let endTurnSent = true; // pas de end_turn tant qu'aucune parole n'a été émise
       let preroll: ArrayBuffer[] = [];
       let vadFrames = 0; // pour throttler le log de calibration
       const rms16 = (a: Int16Array) => {
@@ -203,19 +215,32 @@ export async function startLive(
           preroll = [];
           ws.send(buf.buffer);
           hangover = HANGOVER_FRAMES;
-        } else if (hangover > 0) {
-          ws.send(buf.buffer); // queue de parole + silence final (fin de tour côté serveur)
-          hangover--;
-          // Fin de parole détectée par le VAD client : on demande au serveur de finaliser
-          // MAINTENANT (END_OF_AUDIO), sans attendre son propre compteur de silence. Sinon le
-          // serveur (SILENCE_MS) exige plus de silence continu que ce hangover n'en envoie
-          // (~0,85 s) et ne finalise qu'au garde-fou des 30 s → latence énorme.
-          if (hangover === 0 && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "end_turn" }));
-          }
+          silence = 0; // la parole reprend : on remet à zéro le compteur de fin de tour
+          endTurnSent = false; // il y a désormais de la parole à finaliser
         } else {
-          preroll.push(buf.buffer); // silence : on ne garde qu'un court contexte glissant
-          if (preroll.length > PREROLL_FRAMES) preroll.shift();
+          // Frame sous le seuil (silence). On streame encore un court tail (hangover) pour
+          // donner au STT la queue du dernier mot, puis on ne garde qu'un contexte glissant.
+          if (hangover > 0) {
+            ws.send(buf.buffer);
+            hangover--;
+          } else {
+            preroll.push(buf.buffer);
+            if (preroll.length > PREROLL_FRAMES) preroll.shift();
+          }
+          // Fin de tour : seulement après un silence CONTINU assez long (pas la simple fin du
+          // hangover). On demande alors au serveur de finaliser MAINTENANT (END_OF_AUDIO), sans
+          // attendre son propre compteur de silence (qui n'irait qu'au garde-fou des 30 s).
+          if (!endTurnSent) {
+            silence++;
+            if (silence >= END_TURN_SILENCE_FRAMES) {
+              silence = 0;
+              endTurnSent = true;
+              if (ws.readyState === WebSocket.OPEN) {
+                console.debug("[vad] → fin de tour (silence continu), end_turn");
+                ws.send(JSON.stringify({ type: "end_turn" }));
+              }
+            }
+          }
         }
       };
     } catch (err) {

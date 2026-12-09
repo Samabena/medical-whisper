@@ -46,14 +46,21 @@ class FakeConnection:
 
 
 class FakeExtractor:
-    async def update(self, transcript: str, form: FormDefinition, partiel: FormState) -> FormState:
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
         if "Martin" in transcript:
             partiel.values["nom"] = FieldValue("Martin", Confidence.CONFIANT)
         return partiel
 
 
 class PartialThenEndpointAgent:
-    """Émet un partiel STABLE puis un SpeechEndpoint, sans transcript final.
+    """Émet un partiel STABLE puis un SpeechEndpoint, sans transcript final, puis se tarit.
 
     Permet de vérifier que le déclenchement spéculatif agit sur le partiel stable
     sans attendre le final (LIVE-7.4).
@@ -63,6 +70,7 @@ class PartialThenEndpointAgent:
         self._q: asyncio.Queue = asyncio.Queue()
         self._q.put_nowait(Transcript("le patient s'appelle Martin", "user", stable=True))
         self._q.put_nowait(SpeechEndpoint())
+        self._q.put_nowait(None)  # fin des événements (le dialogue s'arrête là)
 
     async def send_audio(self, frame: bytes) -> None:
         pass
@@ -82,6 +90,8 @@ class PartialThenEndpointAgent:
 
 
 async def test_declenchement_speculatif_sur_partiel_stable():
+    """Le spéculatif extrait depuis le partiel stable (form_state confiant sans final),
+    mais ne change JAMAIS de phase : pas de récap ni de final sur une passe spéculative."""
     form = _form()
     session = LiveSession(account_id=1, form_id="consult")
     sessions = InMemorySessionRepo()
@@ -97,12 +107,15 @@ async def test_declenchement_speculatif_sur_partiel_stable():
     )
     await asyncio.wait_for(uc.execute(conn, agent, form, session), timeout=5)
 
-    # Backchannel immédiat émis, puis complétion via le partiel stable (sans final).
+    # Backchannel immédiat émis, et l'extraction spéculative a rempli le formulaire.
     assert any(m["type"] == "backchannel" for m in conn.sent_json)
-    final = next(m for m in conn.sent_json if m["type"] == "final")
-    assert final["statut"] == "termine"
-    assert final["form"]["nom"]["valeur"] == "Martin"
+    etats = [m for m in conn.sent_json if m["type"] == "form_state"]
+    assert etats and etats[-1]["state"]["nom"]["valeur"] == "Martin"
     assert metrics.snapshot()["counters"]["backchannel"] == 1
+    # Passe spéculative uniquement (pas de transcript FINAL) ⇒ ni récap, ni final.
+    types = [m["type"] for m in conn.sent_json]
+    assert "awaiting_confirmation" not in types
+    assert "final" not in types
 
 
 async def test_speculatif_desactive_attend_le_final():
@@ -183,7 +196,7 @@ class BargeInConnection:
 
 
 class _NoopExtractor:
-    async def update(self, transcript, form, partiel):
+    async def update(self, transcript, form, partiel, *, allow_overwrite=False):
         return partiel
 
 

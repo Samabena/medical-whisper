@@ -6,10 +6,11 @@ import { Badge, Button, Card, CardHeader, EmptyState, Field, PageHeader } from "
 import { IconConsole, IconPlay, IconSkip, IconStop } from "../components/Icons";
 import { useToast } from "../components/Toast";
 
-type Status = "idle" | "connecting" | "live" | "done";
+type Status = "idle" | "connecting" | "live" | "confirming" | "done";
 
 const STATUS_LABEL: Record<Status, string> = {
-  idle: "En attente", connecting: "Connexion…", live: "En direct", done: "Terminé",
+  idle: "En attente", connecting: "Connexion…", live: "En direct",
+  confirming: "À confirmer", done: "Terminé",
 };
 
 export function LiveConsolePage() {
@@ -45,6 +46,10 @@ export function LiveConsolePage() {
       sessionRef.current = await startLive(session.ws_url, session.token, {
         onTranscript: (who, text) => text && setTranscript((t) => [...t, { who, text }]),
         onFormState: (s) => setState(s),
+        onAwaitingConfirmation: () => {
+          setStatus("confirming");
+          toast("info", "Formulaire complet : confirmez (« oui c'est bon ») ou corrigez à la voix.");
+        },
         onFinal: (statut, form) => {
           setState(form);
           setStatus("done");
@@ -72,7 +77,7 @@ export function LiveConsolePage() {
     setStatus("done");
   };
 
-  const running = status === "live";
+  const running = status === "live" || status === "confirming";
   const required = useMemo(() => fields.filter((f) => f.required), [fields]);
   const filled = required.filter((f) => state[f.name]?.confiance === "confiant").length;
   const pct = required.length ? Math.round((filled / required.length) * 100) : 0;

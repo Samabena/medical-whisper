@@ -32,12 +32,23 @@ def _vers_form_state(form: FormDefinition, plat: dict[str, object]) -> FormState
     return state
 
 
-def _fusionner(partiel: FormState, nouveau: FormState) -> FormState:
-    """Conserve les champs déjà « confiant » du partiel ; complète avec le nouveau."""
+def _fusionner(
+    partiel: FormState, nouveau: FormState, allow_overwrite: bool = False
+) -> FormState:
+    """Conserve les champs déjà « confiant » du partiel ; complète avec le nouveau.
+
+    `allow_overwrite=True` (phase récapitulatif) : une valeur confiante NOUVELLE remplace
+    l'existante — c'est le canal des corrections vocales. Les champs non mentionnés dans
+    le transcript restent absents de `nouveau` et sont donc préservés dans tous les cas.
+    """
     resultat = FormState(values=dict(partiel.values))
     for nom, fv in nouveau.values.items():
         existant = resultat.values.get(nom)
-        if existant is not None and existant.confiance is Confidence.CONFIANT:
+        if (
+            not allow_overwrite
+            and existant is not None
+            and existant.confiance is Confidence.CONFIANT
+        ):
             continue
         resultat.values[nom] = fv
     return resultat
@@ -47,7 +58,14 @@ class FormExtractor:
     def __init__(self, flat: FlatExtractorPort) -> None:
         self._flat = flat
 
-    async def update(self, transcript: str, form: FormDefinition, partiel: FormState) -> FormState:
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
         plat = await self._flat.extract(transcript, form)
         nouveau = _vers_form_state(form, plat)
-        return _fusionner(partiel, nouveau)
+        return _fusionner(partiel, nouveau, allow_overwrite)

@@ -24,6 +24,8 @@ try:  # audioop : rééchantillonnage de qualité (stdlib, présent en 3.11).
 except ImportError:  # pragma: no cover — retiré en 3.13
     audioop = None  # type: ignore
 
+from typing import TYPE_CHECKING
+
 from app.application.ports.stt import (
     SttEndpoint,
     SttEvent,
@@ -32,6 +34,9 @@ from app.application.ports.stt import (
     WordConf,
 )
 from app.domain.value_objects import Language
+
+if TYPE_CHECKING:  # import runtime paresseux dans open() (démarrage léger)
+    from app.infrastructure.stt.lexicon import Lexicon
 
 WHISPER_RATE = 16000  # WhisperLive/faster-whisper attend du 16 kHz mono.
 
@@ -218,10 +223,19 @@ class WhisperLiveStream:
     model: str = "large-v3"
     input_rate: int = WHISPER_RATE  # taux de l'audio entrant (rééchantillonné → 16 k)
     min_final_confidence: float = 0.5  # anti-hallucination (transmis à chaque session)
+    # Lexique global (noms africains/ivoiriens + médical), fusionné APRÈS les hotwords
+    # du formulaire et borné (fenêtre de prompt Whisper ~224 tokens). Cf. stt/lexicon/.
+    lexicon: Lexicon | None = None
+    max_hotwords: int = 100
+    initial_prompt: str = ""  # prompt de domaine faster-whisper (optionnel)
 
     async def open(self, *, language: Language, hotwords: list[str]) -> WhisperLiveSession:
         import websockets
 
+        from app.infrastructure.stt.lexicon import Lexicon, merge_hotwords
+
+        # Formulaire prioritaire, lexique global en complément, cap dur.
+        mots = merge_hotwords(hotwords, self.lexicon or Lexicon(), self.max_hotwords)
         ws = await websockets.connect(self.url, max_size=None)
         config = {
             "uid": str(uuid.uuid4()),
@@ -231,8 +245,10 @@ class WhisperLiveStream:
             "use_vad": True,
             "send_last_n_segments": 1,
         }
-        if hotwords:
-            config["hotwords"] = " ".join(hotwords)
+        if mots:
+            config["hotwords"] = " ".join(mots)
+        if self.initial_prompt:
+            config["initial_prompt"] = self.initial_prompt
         await ws.send(json.dumps(config))
         return WhisperLiveSession(
             ws=ws, input_rate=self.input_rate, min_final_confidence=self.min_final_confidence

@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/auth";
-import { IconAccounts, IconConsole, IconDashboard, IconLogout, IconWave } from "./Icons";
+import { IconAccounts, IconBook, IconConsole, IconDashboard, IconLogout, IconWave } from "./Icons";
 
 export function Layout() {
   const { logout } = useAuth();
@@ -29,6 +29,9 @@ export function Layout() {
           </NavLink>
           <NavLink to="/console" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
             <IconConsole size={18} /> Console live
+          </NavLink>
+          <NavLink to="/docs" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
+            <IconBook size={18} /> Documentation
           </NavLink>
         </nav>
 

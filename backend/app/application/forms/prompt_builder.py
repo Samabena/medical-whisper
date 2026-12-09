@@ -109,12 +109,12 @@ def build_persona(form: FormDefinition) -> str:
         liste = ", ".join(requis) if requis else "(aucun champ obligatoire)"
         return (
             f"Tu es un assistant vocal médical qui aide un soignant à remplir le formulaire "
-            f"« {form.titre} ». Parle français, pose des questions courtes, une à la fois, pour "
-            f"obtenir les informations manquantes. Champs obligatoires : {liste}."
+            f"« {form.titre} ». Parle français et conduis un échange naturel et bienveillant "
+            f"pour recueillir les informations manquantes. Champs obligatoires : {liste}."
         )
     liste = ", ".join(requis) if requis else "(no required fields)"
     return (
         f"You are a medical voice assistant helping a clinician fill in the form "
-        f"« {form.titre} ». Speak English, ask short questions, one at a time, to obtain the "
+        f"« {form.titre} ». Speak English and lead a natural, caring exchange to collect the "
         f"missing information. Required fields: {liste}."
     )

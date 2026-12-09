@@ -51,3 +51,7 @@ export const IconPlay = (p: P) => (<Svg {...p}><path d="m6 3 14 9-14 9V3z" /></S
 export const IconStop = (p: P) => (<Svg {...p}><rect x="5" y="5" width="14" height="14" rx="2" /></Svg>);
 export const IconSkip = (p: P) => (<Svg {...p}><path d="m5 4 10 8-10 8V4z" /><path d="M19 5v14" /></Svg>);
 export const IconGlobe = (p: P) => (<Svg {...p}><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z" /></Svg>);
+export const IconBook = (p: P) => (<Svg {...p}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></Svg>);
+export const IconEdit = (p: P) => (<Svg {...p}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z" /></Svg>);
+export const IconDownload = (p: P) => (<Svg {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></Svg>);
+export const IconUpload = (p: P) => (<Svg {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m17 8-5-5-5 5" /><path d="M12 3v12" /></Svg>);

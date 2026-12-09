@@ -118,6 +118,35 @@ class TextDrivenSession(Protocol):
 
 
 @runtime_checkable
+class ContextAwareSession(Protocol):
+    """Session acceptant un CONTEXTE de dialogue poussé par l'orchestrateur.
+
+    À chaque tour, l'orchestrateur pousse l'état courant du formulaire (texte construit
+    par `build_dialogue_context`) pour que le LLM sache ce qui est déjà noté et ce qui
+    manque. `phase` (« collecte » ou « recap ») permet à l'agent d'adapter son
+    comportement (ex. le sandwich coupe son auto-réponse en phase récap : le dialogue de
+    récapitulatif est piloté par l'orchestrateur). Détection par isinstance, comme
+    `TextDrivenSession` ; les agents sans LLM (stub) ne l'implémentent pas.
+    """
+
+    async def update_context(self, context: str, *, phase: str) -> None:
+        ...
+
+
+@runtime_checkable
+class SpeakDirectSession(Protocol):
+    """Session capable de PRONONCER un texte imposé par l'orchestrateur (récapitulatif).
+
+    Le texte est émis tel quel (transcript agent + audio TTS via le flux d'événements
+    existant), sans passer par le LLM. Repli orchestrateur si absent : transcript JSON
+    seul (dev/stub, sans audio).
+    """
+
+    async def say(self, text: str) -> None:
+        ...
+
+
+@runtime_checkable
 class SpeechAgentPort(Protocol):
     """Fabrique de sessions de dialogue, conditionnée par la persona/voix/langue.
 

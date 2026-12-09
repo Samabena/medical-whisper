@@ -59,3 +59,22 @@ async def test_valeur_vide_ignoree():
     ex = FormExtractor(FakeFlat({"x": {"nom": "   "}}))
     st = await ex.update("x", _form(), FormState())
     assert "nom" not in st.values
+
+
+async def test_allow_overwrite_ecrase_le_confiant_en_phase_recap():
+    """Correction vocale au récap : la nouvelle valeur confiante remplace l'ancienne."""
+    ex = FormExtractor(FakeFlat({"Martin": {"nom": "Martin"}, "Dupont": {"nom": "Dupont"}}))
+    form = _form()
+    st = await ex.update("le nom est Martin", form, FormState())
+    st = await ex.update("non le nom c'est Dupont", form, st, allow_overwrite=True)
+    assert st.values["nom"].valeur == "Dupont"
+
+
+async def test_allow_overwrite_preserve_les_champs_non_mentionnes():
+    ex = FormExtractor(FakeFlat({"age 40": {"age": 40}, "Dupont": {"nom": "Dupont"}}))
+    form = _form()
+    st = await ex.update("age 40", form, FormState())
+    st = await ex.update("le nom c'est Dupont", form, st, allow_overwrite=True)
+    # Le champ non mentionné dans la correction reste intact.
+    assert st.values["age"].valeur == 40
+    assert st.values["nom"].valeur == "Dupont"

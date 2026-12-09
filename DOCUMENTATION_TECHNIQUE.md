@@ -157,13 +157,20 @@ Backend client ──(X-API-Key)──► GET /v1/integration/sessions/{id}/resu
 ### 4.2 Boucle de dialogue live (`RunLiveDialogue`)
 Deux boucles concurrentes relayées par l'orchestrateur :
 - **client → agent** : trames audio + messages de contrôle (`end_turn`, `user_text`).
-- **agent → client** : audio de l'agent, transcrits (`user`/`agent`), `form_state`, `final`.
+- **agent → client** : audio de l'agent, transcrits (`user`/`agent`), `form_state`,
+  `awaiting_confirmation`, `final`.
 
 À chaque transcript utilisateur, l'**extracteur** met à jour le `FormState` (fusion sans écraser
 un champ confiant) et le nouvel état est poussé au client. La **complétion** (tous les champs
-requis « confiants ») clôt la session en `termine` ; le garde-fou `MAX_USER_TURNS` clôt en
-`incomplet`. Leviers de latence : déclenchement spéculatif, barge-in, backchannel, TTS par phrase,
-cache de prompt (cf. `ARCHITECTURE.md §5`).
+requis « confiants ») ne clôt PAS la session : elle fait passer en **phase récapitulatif** —
+l'agent relit les valeurs (récap déterministe, lu par le TTS) et attend la **validation vocale**
+de l'utilisateur (« oui c'est bon » → `final`/`termine`). Les corrections en phase récap peuvent
+écraser un champ confiant (`allow_overwrite`). L'état du formulaire est aussi poussé au LLM agent
+à chaque tour (message système glissant) pour un dialogue naturel qui ne redemande pas le déjà
+noté. Le garde-fou `MAX_USER_TURNS` clôt en `incomplet` (collecte) ou `termine` (récap : données
+complètes) ; `stop`/déconnexion en récap sauvegarde aussi en `termine`. Leviers de latence :
+déclenchement spéculatif, barge-in, backchannel, TTS par phrase, cache de prompt
+(cf. `ARCHITECTURE.md §5`).
 
 ---
 
@@ -181,7 +188,8 @@ Base d'URL en prod : `https://$DOMAIN`. Swagger : `/docs`.
 
 ### 5.2 WebSocket live — `/v1/live/{session_id}?token=…`
 Messages entrants : trames binaires audio, `{"type":"end_turn"}`, `{"type":"user_text","text":…}`.
-Messages sortants : `{"type":"transcript",…}`, `{"type":"form_state","values":{champ:{valeur,confiance}}}`,
+Messages sortants : `{"type":"transcript",…}`, `{"type":"form_state","state":{champ:{valeur,confiance}}}`,
+`{"type":"awaiting_confirmation","recap":…}` (formulaire complet, validation vocale attendue),
 `{"type":"final",…}`, audio binaire de l'agent.
 Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session/compte/formulaire introuvable.
 
@@ -253,6 +261,10 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `WHISPERLIVE_URL` | `ws://srv-team-ia:9300` | Serveur STT WhisperLive en ligne de l'équipe |
 | `WHISPER_MODEL` | `small` | Modèle Whisper (`large-v3` si CPU costaud) |
 | `STT_LANGUAGE` | `""` | Vide ⇒ langue du compte/formulaire |
+| `STT_LEXICON_ENABLED` | `true` | Lexique global de hotwords (noms ivoiriens/africains + médical) |
+| `STT_LEXICON_DIR` | `""` | Vide ⇒ lexique embarqué (`app/infrastructure/stt/lexicon/`) |
+| `STT_HOTWORDS_MAX_WORDS` | `100` | Cap des hotwords envoyés (fenêtre de prompt Whisper ~224 tokens) |
+| `STT_INITIAL_PROMPT` | `""` | Prompt de domaine transmis au STT (optionnel) |
 | `AUDIO_INPUT_RATE` | `24000` | Taux du micro (converti en 16 kHz côté STT) |
 | `TTS_BACKEND` | `stub` | `piper_http` (Docker) / `piper` (local) |
 | `PIPER_URL` | `http://piper:5000` | Serveur Piper HTTP (backend `piper_http`) |
@@ -278,7 +290,7 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `CORS_ORIGINS` | `[]` | Origines autorisées (JSON) |
 | `SESSION_TOKEN_TTL_SECONDS` | `60` | Durée du jeton éphémère |
 | `RESULT_RETENTION_SECONDS` | `600` | Rétention du formulaire final (PHI) |
-| `MAX_USER_TURNS` | `12` | Garde-fou anti-boucle |
+| `MAX_USER_TURNS` | `20` | Garde-fou anti-boucle (la conversation continue après complétion : récap + validation vocale) |
 
 ---
 
