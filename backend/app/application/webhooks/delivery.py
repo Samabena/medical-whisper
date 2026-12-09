@@ -32,6 +32,21 @@ def next_retry_delay(failed_attempts: int) -> int | None:
     return None
 
 
+def attempts_within(retention_s: int) -> int:
+    """Tentatives (envoi initial compris) dont le résultat est encore lisible après `retention_s`.
+
+    En mode léger la plateforme lit le résultat via l'API après le webhook : une livraison plus
+    tardive que la rétention pointe vers un résultat déjà effacé (SDK-16.6).
+    """
+    n, ecoule = 1, 0
+    for delai in RETRY_DELAYS_S:
+        ecoule += delai
+        if ecoule > retention_s:
+            break
+        n += 1
+    return n
+
+
 class DeliverDueWebhooks:
     """Envoie les événements échus de la file et programme les réessais."""
 

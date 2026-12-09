@@ -46,6 +46,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             interval_s=settings.webhook_worker_interval_seconds,
         )
         worker.start()
+
+        from app.application.webhooks.delivery import RETRY_DELAYS_S, attempts_within
+
+        couvertes = attempts_within(settings.result_retention_seconds)
+        if couvertes <= len(RETRY_DELAYS_S):
+            logging.getLogger(__name__).warning(
+                "RESULT_RETENTION_SECONDS=%s ne couvre que %s tentative(s) de webhook sur %s : "
+                "en mode léger, une livraison plus tardive pointera vers un résultat expiré.",
+                settings.result_retention_seconds, couvertes, len(RETRY_DELAYS_S) + 1,
+            )
         logger.info("Webhooks actifs (file %s).", settings.webhook_queue_backend)
     logger.info("Prêt en %.3f s.", time.perf_counter() - debut)
     yield

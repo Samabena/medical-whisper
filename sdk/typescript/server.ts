@@ -42,3 +42,64 @@ export class VoiceToForm {
     return this.request("GET", `/v1/integration/sessions/${sessionId}/result`);
   }
 }
+
+// --- Webhooks (EPIC 16) -------------------------------------------------------
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export const WEBHOOK_TOLERANCE_S = 300;
+
+export interface WebhookEvent {
+  event_id: string;
+  type: "form.updated" | "session.completed" | "session.incomplete" | "webhook.test";
+  created_at: string;
+  session_id?: string;
+  form_id?: string;
+  statut?: string;
+  data?: Record<string, unknown>; // mode complet uniquement
+}
+
+/**
+ * Vérifie un webhook Voice-to-Form.
+ * @param rawBody corps BRUT reçu (Buffer/chaîne, avant JSON.parse)
+ * @param timestamp en-tête X-VTF-Timestamp ; @param signature en-tête X-VTF-Signature
+ * Accepte l'une des signatures `v1=` (deux pendant une rotation), comparées en temps constant,
+ * et refuse un message de plus de `toleranceS` secondes (rejeu).
+ */
+export function verifySignature(
+  secret: string,
+  rawBody: string | Uint8Array,
+  timestamp: string,
+  signature: string,
+  opts: { toleranceS?: number; now?: number } = {}
+): boolean {
+  const ts = Number.parseInt(timestamp, 10);
+  if (!Number.isFinite(ts) || String(ts) !== String(timestamp).trim()) return false;
+  const now = opts.now ?? Date.now() / 1000;
+  if (Math.abs(now - ts) > (opts.toleranceS ?? WEBHOOK_TOLERANCE_S)) return false;
+  const body = typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : Buffer.from(rawBody);
+  const expected = createHmac("sha256", secret)
+    .update(Buffer.concat([Buffer.from(`${ts}.`, "ascii"), body]))
+    .digest("hex");
+  const exp = Buffer.from(expected, "utf8");
+  return (signature || "").split(",").some((part) => {
+    const [scheme, value = ""] = part.trim().split("=", 2);
+    const got = Buffer.from(value, "utf8");
+    return scheme === "v1" && got.length === exp.length && timingSafeEqual(got, exp);
+  });
+}
+
+/** Vérifie puis décode ; lève une erreur si la signature est refusée. */
+export function parseWebhook(
+  secret: string,
+  rawBody: string | Uint8Array,
+  headers: Record<string, string | undefined>,
+  opts: { toleranceS?: number } = {}
+): WebhookEvent {
+  const h: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) if (v !== undefined) h[k.toLowerCase()] = v;
+  if (!verifySignature(secret, rawBody, h["x-vtf-timestamp"] ?? "", h["x-vtf-signature"] ?? "", opts)) {
+    throw new Error("Signature de webhook invalide ou message trop ancien.");
+  }
+  const text = typeof rawBody === "string" ? rawBody : Buffer.from(rawBody).toString("utf8");
+  return JSON.parse(text) as WebhookEvent;
+}

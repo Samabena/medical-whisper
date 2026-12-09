@@ -1,11 +1,15 @@
 """SDK serveur Python pour Voice-to-Form Live (INT-5.3).
 
 Usage server-to-server : garde la clé API côté backend. Dépend de `httpx`.
+Inclut `verify_signature` pour authentifier les webhooks reçus (EPIC 16).
 """
 
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+import hmac
+import time
+from typing import Any, Mapping
 
 import httpx
 
@@ -44,3 +48,61 @@ def _safe_json(resp: httpx.Response) -> Any:
         return resp.json()
     except ValueError:
         return resp.text
+
+
+# --- Webhooks (EPIC 16) ------------------------------------------------------------
+WEBHOOK_TOLERANCE_S = 300
+
+
+class WebhookSignatureError(ValueError):
+    """Webhook refusé : signature invalide, en-têtes absents ou message trop ancien."""
+
+
+def verify_signature(
+    secret: str,
+    body: bytes,
+    timestamp: str,
+    signature: str,
+    *,
+    tolerance_s: int = WEBHOOK_TOLERANCE_S,
+    now: float | None = None,
+) -> bool:
+    """Vérifie un webhook Voice-to-Form.
+
+    - `body` : corps BRUT de la requête (octets reçus, avant tout parsing JSON) ;
+    - `timestamp` : en-tête `X-VTF-Timestamp` ; `signature` : en-tête `X-VTF-Signature`.
+    Vrai si l'une des signatures `v1=` (deux pendant une rotation de secret) correspond,
+    comparée en temps constant, et si le message a moins de `tolerance_s` secondes (rejeu).
+    """
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    if abs((now if now is not None else time.time()) - ts) > tolerance_s:
+        return False
+    message = str(ts).encode("ascii") + b"." + body
+    attendue = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    for partie in (signature or "").split(","):
+        schema, _, valeur = partie.strip().partition("=")
+        if schema == "v1" and hmac.compare_digest(valeur, attendue):
+            return True
+    return False
+
+
+def parse_webhook(
+    secret: str, body: bytes, headers: Mapping[str, str], *, tolerance_s: int = WEBHOOK_TOLERANCE_S
+) -> dict:
+    """Vérifie puis décode un webhook ; lève `WebhookSignatureError` s'il est refusé.
+
+    Pensez aussi à ignorer un `event_id` déjà traité (dédoublonnage) et, pour
+    `form.updated`, tout `data.seq` inférieur au dernier reçu pour la session.
+    """
+    import json
+
+    h = {k.lower(): v for k, v in headers.items()}
+    if not verify_signature(
+        secret, body, h.get("x-vtf-timestamp", ""), h.get("x-vtf-signature", ""),
+        tolerance_s=tolerance_s,
+    ):
+        raise WebhookSignatureError("Signature de webhook invalide ou message trop ancien.")
+    return json.loads(body)

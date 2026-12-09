@@ -55,6 +55,49 @@ result = vtf.get_result(session["session_id"])
 # → { "statut": "termine", "formulaire": { ... } }
 ```
 
+## Variante — être notifié par webhook (au lieu d'interroger)
+
+Déclarez une URL **HTTPS** dans l'admin (page du compte → *Webhook*). Le secret de signature
+s'affiche **une seule fois** ; « Régénérer » ouvre une période de rotation pendant laquelle
+l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
+
+| Événement | Quand | Mode |
+|-----------|-------|------|
+| `session.completed` | formulaire corrigé puis validé vocalement | léger / complet |
+| `session.incomplete` | limite de tours, arrêt, déconnexion, LLM indisponible | léger / complet |
+| `form.updated` | champs remplis pendant la dictée (`data.seq` croissant) | complet uniquement |
+| `webhook.test` | bouton « Envoyer un test » | — |
+
+- **Léger** (recommandé) : `event_id`, `type`, `created_at`, `session_id`, `form_id`, `statut`.
+  Aucune donnée clinique : récupérez le résultat avec `get_result()` (étape 3).
+- **Complet** : ajoute `data` (formulaire final + corrections, ou champs modifiés).
+
+En-têtes : `X-VTF-Timestamp`, `X-VTF-Signature: v1=<hex>[,v1=<hex>]` = HMAC-SHA256 du secret sur
+`"{timestamp}.{corps brut}"`, `X-VTF-Event-Id`.
+
+```python
+from voice_to_form_client import parse_webhook, WebhookSignatureError
+
+evt = parse_webhook(SECRET, raw_body, request.headers)   # lève WebhookSignatureError
+```
+```ts
+import { parseWebhook } from "./server";
+const evt = parseWebhook(SECRET, rawBody, req.headers as Record<string, string>);
+```
+
+Règles côté récepteur (exemple complet : `examples/webhook_receiver.py`) :
+- vérifier sur le **corps brut**, refuser au-delà de 5 min (rejeu, fait par le SDK) ;
+- répondre **2xx en moins de 10 s**, traiter ensuite ; sinon réessais à 1 min, 5 min, 30 min,
+  2 h, 12 h puis abandon (visible dans le journal de l'admin) ;
+- dédoublonner par `event_id` ; pour `form.updated`, ignorer un `seq` déjà dépassé.
+
+> **Rétention et mode léger.** Le résultat n'est conservé que `RESULT_RETENTION_SECONDS`
+> (600 s par défaut, donnée de santé) : seules les livraisons de l'envoi initial et des réessais
+> à 1 et 5 min trouvent encore le résultat. Un récepteur indisponible plus longtemps recevra un
+> webhook dont `get_result()` répond 404 : traitez-le comme une session à refaire, ou passez en
+> mode complet (les valeurs voyagent alors dans le webhook). Le serveur journalise un
+> avertissement au démarrage quand la rétention ne couvre pas toute la fenêtre de réessais.
+
 ---
 
 ## Référence des endpoints
