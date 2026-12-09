@@ -97,6 +97,34 @@ def build_hotwords(form: FormDefinition) -> list[str]:
     return hotwords
 
 
+def build_transcription_prompt(form: FormDefinition, terms: list[str] | None = None) -> str:
+    """Consigne de transcription pour un modèle qui ÉCOUTE l'audio (Qwen3-Omni, EPIC 13/14).
+
+    Omni n'a pas de mécanisme de hotwords comme Whisper : le lexique (termes du formulaire
+    puis lexique global, déjà fusionnés et bornés par l'appelant) devient une ligne de la
+    consigne. Le modèle doit rendre UNIQUEMENT le texte entendu, sans commentaire.
+    """
+    langue = _langue(form)
+    termes = terms if terms is not None else build_hotwords(form)
+    liste = ", ".join(t for t in termes if t.strip())
+    if langue is Language.FR:
+        consigne = (
+            "Transcris mot pour mot ce que dit la personne dans l'audio, en français. Rends "
+            "uniquement le texte entendu, sans commentaire, sans traduction et sans corriger "
+            "le locuteur. Écris les nombres en chiffres."
+        )
+        if liste:
+            consigne += f" Orthographe à privilégier pour ces termes s'ils sont prononcés : {liste}."
+        return consigne
+    consigne = (
+        "Transcribe verbatim what the person says in the audio. Return only the spoken text, "
+        "with no comment, no translation and no correction. Write numbers as digits."
+    )
+    if liste:
+        consigne += f" Preferred spelling for these terms if spoken: {liste}."
+    return consigne
+
+
 def build_persona(form: FormDefinition) -> str:
     """Instructions de persona vocale (FORM-4.2), dérivées de la MÊME FormDefinition (DRY).
 
