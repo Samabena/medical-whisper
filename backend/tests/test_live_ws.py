@@ -29,7 +29,14 @@ from tests.fakes import InMemoryAccountRepo, InMemoryFormRepo, InMemorySessionRe
 
 
 class FakeExtractor:
-    async def update(self, transcript: str, form: FormDefinition, partiel: FormState) -> FormState:
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
         if "Martin" in transcript:
             partiel.values["nom"] = FieldValue("Martin", Confidence.CONFIANT)
         return partiel
@@ -66,7 +73,10 @@ def _setup() -> SimpleNamespace:
     app.dependency_overrides[deps.token_service] = lambda: tokens
     app.dependency_overrides[deps.extractor] = lambda: FakeExtractor()
     app.dependency_overrides[deps.speech_agent] = lambda: StubSpeechAgent(
-        script=[ScriptedTurn("Le patient s'appelle Martin", "Merci")]
+        script=[
+            ScriptedTurn("Le patient s'appelle Martin", "Merci"),
+            ScriptedTurn("oui c'est bon", "Parfait"),  # validation vocale du récap
+        ]
     )
     return SimpleNamespace(app=app, session=session, token=token, results=results)
 
@@ -90,6 +100,7 @@ def test_dialogue_live_remplit_le_formulaire():
     with client.websocket_connect(f"/v1/live/{s.session.id}?token={s.token}") as ws:
         ws.send_bytes(b"\x01\x02")
         ws.send_text(json.dumps({"type": "end_turn"}))
+        ws.send_text(json.dumps({"type": "end_turn"}))  # 2e tour : « oui c'est bon »
         final = _recevoir_jusqu_au_final(ws)
 
     assert final is not None

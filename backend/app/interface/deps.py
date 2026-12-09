@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.admin.auth import AdminAuthenticator
 from app.application.integration.authenticate import authenticate_api_key
 from app.application.ports.admin_tokens import AdminTokenService
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.rate_limiter import RateLimiter
@@ -26,11 +27,21 @@ from app.application.ports.repositories import (
     AccountRepo,
     ApiKeyRepo,
     FormRepo,
+    PractitionerTermRepo,
     SessionRepo,
     UsageRepo,
+    WebhookDeliveryRepo,
+    WebhookEndpointRepo,
 )
+from app.application.coherence.checker import CoherenceChecker
+from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.result_store import SessionResultStore
-from app.application.ports.security import KeyHasher
+from app.application.ports.security import KeyHasher, SecretCipher
+from app.application.ports.webhooks import (
+    SessionEventsPort,
+    WebhookQueuePort,
+    WebhookSenderPort,
+)
 from app.application.ports.speech_agent import SpeechAgentPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account
@@ -40,12 +51,19 @@ from app.infrastructure.db.repositories import (
     SqlAccountRepo,
     SqlApiKeyRepo,
     SqlFormRepo,
+    SqlPractitionerTermRepo,
     SqlSessionRepo,
     SqlUsageRepo,
+    SqlWebhookDeliveryRepo,
+    SqlWebhookEndpointRepo,
 )
 from app.application.forms.extractor import FormExtractor
 from app.infrastructure.cache.memory_rate_limiter import InMemoryRateLimiter
-from app.infrastructure.extraction.factory import build_flat_extractor
+from app.infrastructure.extraction.factory import (
+    build_coherence_checker,
+    build_corrector,
+    build_flat_extractor,
+)
 from app.infrastructure.live.replay_guard import InMemoryReplayGuard
 from app.infrastructure.observability.metrics import InMemoryMetrics
 from app.infrastructure.security.admin_tokens import JwtAdminTokenService
@@ -95,6 +113,63 @@ def replay_guard() -> ReplayGuard:
 def extractor() -> FormExtractorPort:
     """Extraction structurée : logique applicative + backend LLM configurable (null/ollama)."""
     return FormExtractor(build_flat_extractor(get_settings()))
+
+
+@lru_cache
+def phonetic_index():
+    """Index phonétique du lexique (LEX-18.2), construit une fois ; None si lexique désactivé."""
+    s = get_settings()
+    if not s.stt_lexicon_enabled or s.phonetic_threshold <= 0:
+        return None
+    from app.application.lexicon.phonetic import PhoneticIndex
+    from app.infrastructure.stt.lexicon import load_lexicon
+
+    return PhoneticIndex(load_lexicon(s.stt_lexicon_dir).entries, threshold=s.phonetic_threshold)
+
+
+def webhooks_enabled() -> bool:
+    """Webhooks actifs seulement si la clé de chiffrement des secrets est fournie."""
+    return bool(get_settings().webhook_enc_key)
+
+
+@lru_cache
+def secret_cipher() -> SecretCipher:
+    from app.infrastructure.security.cipher import FernetSecretCipher
+
+    return FernetSecretCipher(get_settings().webhook_enc_key)
+
+
+@lru_cache
+def webhook_queue() -> WebhookQueuePort:
+    s = get_settings()
+    if s.webhook_queue_backend == "redis":
+        from redis.asyncio import Redis
+
+        from app.infrastructure.webhooks.queue import RedisWebhookQueue
+
+        return RedisWebhookQueue(Redis.from_url(s.redis_url))
+    from app.infrastructure.webhooks.queue import InMemoryWebhookQueue
+
+    return InMemoryWebhookQueue()
+
+
+@lru_cache
+def webhook_sender() -> WebhookSenderPort:
+    from app.infrastructure.webhooks.sender import HttpxWebhookSender
+
+    return HttpxWebhookSender()
+
+
+@lru_cache
+def corrector() -> FormCorrectorPort | None:
+    """Correcteur final avant le récap (EPIC 15) ; None si CORRECTOR_BACKEND=none."""
+    return build_corrector(get_settings())
+
+
+@lru_cache
+def coherence_checker() -> CoherenceChecker | None:
+    """Alertes de cohérence au récap (INNO-19.3) ; None si COHERENCE_ALERTS=false."""
+    return build_coherence_checker(get_settings())
 
 
 @lru_cache
@@ -158,6 +233,37 @@ def session_repo(session: AsyncSession = Depends(db_session)) -> SessionRepo:
 
 def usage_repo(session: AsyncSession = Depends(db_session)) -> UsageRepo:
     return SqlUsageRepo(session)
+
+
+def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> WebhookEndpointRepo:
+    return SqlWebhookEndpointRepo(session)
+
+
+def webhook_delivery_repo(session: AsyncSession = Depends(db_session)) -> WebhookDeliveryRepo:
+    return SqlWebhookDeliveryRepo(session)
+
+
+def practitioner_term_repo(session: AsyncSession = Depends(db_session)) -> PractitionerTermRepo:
+    return SqlPractitionerTermRepo(session)
+
+
+def practitioner_lexicon(
+    repo: PractitionerTermRepo = Depends(practitioner_term_repo),
+) -> PractitionerLexicon:
+    """Lexique propre à chaque médecin (INNO-19.2)."""
+    return PractitionerLexicon(repo)
+
+
+def session_events(
+    endpoints: WebhookEndpointRepo = Depends(webhook_endpoint_repo),
+    deliveries: WebhookDeliveryRepo = Depends(webhook_delivery_repo),
+) -> SessionEventsPort | None:
+    """Publication des webhooks de session (INT-16.4) ; None si les webhooks sont désactivés."""
+    if not webhooks_enabled():
+        return None
+    from app.application.webhooks.publisher import WebhookPublisher
+
+    return WebhookPublisher(endpoints, deliveries, webhook_queue())
 
 
 # --- Compte courant (auth clé API) ------------------------------------------

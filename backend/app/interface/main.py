@@ -34,8 +34,33 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         settings.default_language,
     )
     # EPIC 7 : warm-up du serveur modèle ici (pré-connexion WebSocket).
+    worker = None
+    from app.interface import deps
+
+    if deps.webhooks_enabled():
+        # Livraison des webhooks et réessais (EPIC 16) — hors requêtes HTTP.
+        from app.infrastructure.webhooks.worker import WebhookWorker, build_sql_tick
+
+        worker = WebhookWorker(
+            build_sql_tick(deps.webhook_queue(), deps.webhook_sender(), deps.secret_cipher()),
+            interval_s=settings.webhook_worker_interval_seconds,
+        )
+        worker.start()
+
+        from app.application.webhooks.delivery import RETRY_DELAYS_S, attempts_within
+
+        couvertes = attempts_within(settings.result_retention_seconds)
+        if couvertes <= len(RETRY_DELAYS_S):
+            logging.getLogger(__name__).warning(
+                "RESULT_RETENTION_SECONDS=%s ne couvre que %s tentative(s) de webhook sur %s : "
+                "en mode léger, une livraison plus tardive pointera vers un résultat expiré.",
+                settings.result_retention_seconds, couvertes, len(RETRY_DELAYS_S) + 1,
+            )
+        logger.info("Webhooks actifs (file %s).", settings.webhook_queue_backend)
     logger.info("Prêt en %.3f s.", time.perf_counter() - debut)
     yield
+    if worker is not None:
+        await worker.stop()
 
 
 def create_app() -> FastAPI:
@@ -60,12 +85,22 @@ def create_app() -> FastAPI:
 
     enregistrer_handlers(app)
 
-    from app.interface.api import admin, admin_accounts, admin_forms, integration, ops
+    from app.interface.api import (
+        admin,
+        admin_accounts,
+        admin_forms,
+        admin_practitioners,
+        admin_webhooks,
+        integration,
+        ops,
+    )
     from app.interface.ws import live
 
     app.include_router(integration.router)
     app.include_router(admin.router)
     app.include_router(admin_accounts.router)
+    app.include_router(admin_webhooks.router)
+    app.include_router(admin_practitioners.router)
     app.include_router(admin_forms.router)
     app.include_router(ops.router)
     app.include_router(live.router)

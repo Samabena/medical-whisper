@@ -38,9 +38,26 @@ class Settings(BaseSettings):
     whisperlive_url: str = "ws://srv-team-ia:9300"  # serveur STT en ligne de l'équipe
     whisper_model: str = "small"  # transmis dans le handshake (small dev CPU ; large-v3 GPU)
     stt_language: Literal["en", "fr", ""] = ""  # vide ⇒ langue du compte/formulaire
-    # Taux d'échantillonnage de l'audio entrant (micro). Le front capture en 24 kHz ;
-    # WhisperLive attend du 16 kHz ⇒ rééchantillonnage si besoin.
-    audio_input_rate: int = 24000
+    # Taux d'échantillonnage de l'audio entrant (micro). La console et le SDK navigateur
+    # rééchantillonnent eux-mêmes vers 16 kHz ; un autre client peut envoyer un autre taux,
+    # converti alors vers les 16 kHz attendus par WhisperLive.
+    audio_input_rate: int = 16000
+    # --- Lexique STT global (hotwords : noms africains/ivoiriens + médical) ------
+    # Fusionné aux hotwords dérivés du formulaire (qui restent prioritaires), borné
+    # (fenêtre de prompt Whisper ~224 tokens ⇒ ~100 mots). Fichiers dans
+    # app/infrastructure/stt/lexicon/ (surchargables par STT_LEXICON_DIR).
+    stt_lexicon_enabled: bool = True
+    stt_lexicon_dir: str = ""  # vide ⇒ dossier du package lexicon/
+    stt_hotwords_max_words: int = 100
+    # Prompt de domaine transmis au STT (initial_prompt faster-whisper) — optionnel,
+    # ignoré par un serveur WhisperLive qui ne le supporte pas.
+    stt_initial_prompt: str = ""
+    # Filtre confiance d'un final : DÉSACTIVÉ par défaut (0.0). La confiance mesure la certitude
+    # de TRANSCRIPTION, pas « silence vs parole » — ce serveur renvoie des probas basses même
+    # sur de la vraie parole (medical, accents), donc filtrer là-dessus supprime de vrais tours.
+    # L'anti-hallucination repose sur `no_speech_prob` + liste d'artefacts + VAD client.
+    # >0 uniquement si on veut re-rejeter les transcriptions très incertaines (rare).
+    stt_final_min_confidence: float = 0.0
 
     # --- TTS : synthèse vocale (v3) ---------------------------------------
     # stub       : WAV de silence valide (dev/test, déterministe).
@@ -55,15 +72,28 @@ class Settings(BaseSettings):
     # null    : aucune extraction (plomberie pure).
     # keyword : extraction déterministe « champ: valeur » (dev/test, sans LLM).
     # ollama  : extraction NL réelle via Ollama (auto-hébergeable, données de santé).
-    extractor_backend: Literal["null", "keyword", "ollama"] = "null"
+    # openai_compat : extraction via llama-server (Qwen3-Omni, JSON imposé), EPIC 12.
+    extractor_backend: Literal["null", "keyword", "ollama", "openai_compat"] = "null"
+    # Correction finale avant le récap (EPIC 15) : none (récap direct) ou openai_compat.
+    corrector_backend: Literal["none", "openai_compat"] = "none"
     ollama_host: str = "https://ollama.com"  # Ollama Cloud (clé API requise)
     ollama_model: str = "gpt-oss:120b-cloud"
     ollama_api_key: str = ""
     # Modèles distincts agent (rapide) / extracteur (précis) — vide ⇒ `ollama_model`.
     llm_agent_model: str = ""
     llm_extractor_model: str = ""
-    # Agent conversationnel du sandwich : scripted (dev, sans LLM) ou ollama (streaming).
-    agent_backend: Literal["scripted", "ollama"] = "scripted"
+    # Agent conversationnel du sandwich : scripted (dev, sans LLM), ollama (streaming) ou
+    # openai_compat (llama-server Qwen3-Omni sur notre GPU, EPIC 12).
+    agent_backend: Literal["scripted", "ollama", "openai_compat"] = "scripted"
+
+    # --- LLM auto-hébergé, API compatible OpenAI (EPIC 12) ----------------
+    # llama-server (llama.cpp CUDA) sur le GPU Novita, atteint par tunnel SSH / WireGuard :
+    # JAMAIS exposé sur Internet. Utilisé par agent_backend / extractor_backend = openai_compat.
+    llm_url: str = "http://127.0.0.1:8080/v1"
+    llm_api_key: str = ""
+    llm_model: str = "qwen3-omni"  # alias --alias de llama-server ; agent/extracteur surchargeables
+    llm_timeout_seconds: float = 30.0  # délai max d'une réponse (au-delà : LLM indisponible)
+    llm_connect_timeout_seconds: float = 5.0
 
     # --- Sécurité (OBLIGATOIRES, pas de défaut) ---------------------------
     jwt_secret: str
@@ -73,6 +103,12 @@ class Settings(BaseSettings):
     admin_access_ttl_minutes: int = 30
     admin_refresh_ttl_days: int = 7
     rate_limit_per_minute: int = 120
+    # Clé Fernet de chiffrement des secrets de webhook (EPIC 16), obligatoire pour les activer.
+    # Générer : python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    webhook_enc_key: str = ""
+    # File des livraisons : memory (dev, perdue au redémarrage) ou redis (prod, REDIS_URL).
+    webhook_queue_backend: Literal["memory", "redis"] = "memory"
+    webhook_worker_interval_seconds: float = 5.0
 
     # --- Latence du pipeline live (LIVE-7.4) ------------------------------
     # Leviers de réduction de latence, tous désactivables (défauts sûrs). Cf.
@@ -80,26 +116,23 @@ class Settings(BaseSettings):
     # Déclenchement spéculatif : l'agent démarre sur la fin de parole détectée
     # (VAD) + le meilleur partiel stable, sans attendre le final validé (~2–3 s).
     speculative_trigger: bool = False
-    vad_silence_ms: int = 700  # silence ⇒ fin de parole (endpointing)
-    vad_min_chunk_ms: int = 200  # durée mini d'un segment avant émission
-    partial_confidence_min: float = 0.6  # seuil de confiance d'un partiel « stable »
     # Barge-in : la reprise de parole annule l'agent + la file TTS en cours.
     barge_in: bool = True
+    # VAD serveur du barge-in : une trame micro est « voisée » si son énergie (RMS PCM16)
+    # dépasse ce seuil ; il faut N trames voisées CONSÉCUTIVES pour confirmer une vraie
+    # reprise de parole. Le micro streame en continu (silence compris) : sans ce filtre, la
+    # moindre trame couperait l'agent dès son premier mot. ~85 ms/trame @ 16 kHz.
+    barge_in_rms_threshold: float = 900.0
+    barge_in_min_voiced_frames: int = 3
     # Backchannel : court accusé joué immédiatement pour masquer la latence.
     backchannel: bool = False
     backchannel_text: str = "D'accord…"
-    # Extraction debounced (hors chemin critique) ; 0 = immédiate.
-    extractor_debounce_ms: int = 300
     # Borne de tokens de génération de l'agent. ⚠️ Les modèles à RAISONNEMENT (gpt-oss…)
     # consomment ce budget en raisonnement caché AVANT d'émettre la réponse parlée : trop bas
     # (ex. 120) → tout part dans le raisonnement → `content` vide → agent muet/garbled. On
     # prévoit donc large ; le modèle s'arrête de lui-même après sa phrase (pas de surcoût de
     # latence). La concision est obtenue par le prompt système (1–2 phrases), pas par ce plafond.
     agent_max_tokens: int = 1024
-    # TTS pipeliné : synthèse par phrase/clause (1er son plus tôt).
-    tts_sentence_chunking: bool = True
-    # Cache du préfixe de prompt stable (système + schéma) côté LLM.
-    prompt_cache: bool = True
 
     # --- Divers ------------------------------------------------------------
     default_language: Literal["en", "fr"] = "fr"
@@ -107,8 +140,30 @@ class Settings(BaseSettings):
     session_token_ttl_seconds: int = 60
     # Rétention courte du formulaire final (donnée de santé) avant purge.
     result_retention_seconds: int = 600
-    # Garde-fou anti-boucle : nombre max de tours de parole avant clôture « incomplet ».
-    max_user_turns: int = 12
+    # Garde-fou anti-boucle : nombre max de tours de parole avant clôture forcée
+    # (« incomplet » en phase collecte ; « termine » en phase récap, les données étant
+    # complètes). Relevé à 20 : la conversation continue après complétion pour le
+    # récapitulatif + la validation vocale.
+    max_user_turns: int = 20
+    # Questions de l'agent posées aux pauses (champ incertain, épellation…), une à la fois,
+    # « plus tard » = reportée en fin de dictée (LIVE-17.1). 0 = désactivé.
+    agent_max_questions: int = 3
+    # Épellations par session (nom, médicament, diagnostic incertain ; « je vais épeler »),
+    # deux essais chacune puis champ laissé incertain (LIVE-17.3). 0 = désactivé.
+    agent_max_spellings: int = 2
+    # Recherche phonétique (LEX-18.2) : score minimal pour proposer « Vous voulez dire… ? »
+    # (sinon épellation). 0 = désactivée.
+    phonetic_threshold: float = 0.78
+    # Réécoute du passage douteux (INNO-19.1) : audio des tours gardé EN MÉMOIRE seulement,
+    # purgé au final. Plafonds en secondes d'audio du micro. 0 = désactivée.
+    replay_buffer_seconds: int = 120
+    replay_turn_seconds: int = 30
+    # Taux du PCM16 mono envoyé par le navigateur (la console rééchantillonne en 16 kHz pour le STT).
+    client_audio_sample_rate: int = 16_000
+    # Alertes de cohérence au récapitulatif (INNO-19.3) : constantes / dates impossibles,
+    # allergie ↔ classe prescrite, doublon. LLM réservé au texte libre (optionnel).
+    coherence_alerts: bool = True
+    coherence_llm_backend: Literal["none", "openai_compat"] = "none"
 
     @field_validator("jwt_secret")
     @classmethod

@@ -81,6 +81,10 @@ class LiveSessionORM(Base):
     statut: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # INNO-19.2 : pseudonyme du médecin + compteurs de session (métadonnées).
+    practitioner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    nb_epellations: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    nb_corrections: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class UsageRecordORM(Base):
@@ -90,3 +94,59 @@ class UsageRecordORM(Base):
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
     endpoint: Mapped[str] = mapped_column(String(100), nullable=False)
     horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WebhookEndpointORM(Base):
+    """Webhook d'un compte (EPIC 16). Secrets CHIFFRÉS (Fernet), jamais en clair."""
+
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id"), nullable=False, unique=True, index=True
+    )
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    secret_chiffre: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_precedent_chiffre: Mapped[str | None] = mapped_column(Text, nullable=True)
+    events: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="leger")
+    actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WebhookDeliveryORM(Base):
+    """Journal des livraisons (EPIC 16) : métadonnées seulement, aucune donnée clinique."""
+
+    __tablename__ = "webhook_deliveries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    statut: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    tentatives: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    derniere_erreur: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    prochain_essai: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    maj_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+class PractitionerTermORM(Base):
+    """Lexique propre à chaque médecin (INNO-19.2) : vocabulaire, jamais de nom de personne."""
+
+    __tablename__ = "practitioner_terms"
+    __table_args__ = (
+        UniqueConstraint("account_id", "practitioner_id", "term_norm", name="uq_practitioner_term"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    practitioner_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    term: Mapped[str] = mapped_column(String(120), nullable=False)
+    term_norm: Mapped[str] = mapped_column(String(120), nullable=False)
+    domain: Mapped[str] = mapped_column(String(20), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    statut: Mapped[str] = mapped_column(String(20), nullable=False, default="propose")
+    occurrences: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    maj_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

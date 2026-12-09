@@ -120,8 +120,24 @@ Chaque serveur est un **composant Docker distinct**, orchestré par `docker-comp
 | Agent vocal | `SPEECH_AGENT` | `stub` (dev) · `sandwich` (prod) · `llm` (texte seul) |
 | STT | `STT_BACKEND` | `stub` · `whisperlive` (→ serveur en ligne `ws://srv-team-ia:9300`) |
 | TTS | `TTS_BACKEND` | `stub` · `piper_http` (→ `piper:5000`, recommandé) · `piper` (binaire local) |
-| Agent LLM | `AGENT_BACKEND` | `scripted` (dev) · `ollama` (streaming) |
-| Extraction | `EXTRACTOR_BACKEND` | `null` (dev) · `keyword` · `ollama` |
+| Agent LLM | `AGENT_BACKEND` | `scripted` (dev) · `ollama` (streaming) · `openai_compat` (llama-server, GPU) |
+| Extraction | `EXTRACTOR_BACKEND` | `null` (dev) · `keyword` · `ollama` · `openai_compat` (JSON imposé) |
+
+**Le LLM auto-hébergé** (EPIC 12) : `llama-server` (llama.cpp CUDA) sert Qwen3-Omni sur un GPU
+Novita L40S, avec une API compatible OpenAI. Le backend l'atteint par `LLM_URL` à travers un tunnel
+SSH (dev) ou WireGuard (prod), et s'authentifie avec `LLM_API_KEY`. Le serveur n'est **jamais** public.
+Un client HTTP unique (`app/infrastructure/llm/openai_compat.py`) sert l'agent
+(`OpenAICompatStreamingReply`, flux SSE) et l'extracteur (`OpenAICompatFlatExtractor`, JSON imposé
+par `response_format`). Si le GPU ne répond plus (délai, connexion, 5xx, clé refusée), le client lève
+`LlmUnavailableError`. Le sandwich émet alors `SpeechError(code="llm_unavailable")`, et
+l'orchestrateur réagit dans cet ordre :
+
+1. il envoie `{"type":"error","code":"llm_unavailable"}` au client ;
+2. il fait prononcer un message de secours par Piper ;
+3. il clôt la session en `incomplet`, en conservant les champs déjà extraits ;
+4. il incrémente la métrique `llm_unavailable_total`.
+
+Mise en place et vérification : `infra/gpu/README.md`, puis `python -m app.infrastructure.llm.check`.
 
 **Le serveur STT** (WhisperLive en ligne de l'équipe, `ws://srv-team-ia:9300`) : à la connexion le
 client envoie une config JSON, le serveur répond `SERVER_READY`, puis reçoit de l'audio
@@ -157,13 +173,35 @@ Backend client ──(X-API-Key)──► GET /v1/integration/sessions/{id}/resu
 ### 4.2 Boucle de dialogue live (`RunLiveDialogue`)
 Deux boucles concurrentes relayées par l'orchestrateur :
 - **client → agent** : trames audio + messages de contrôle (`end_turn`, `user_text`).
-- **agent → client** : audio de l'agent, transcrits (`user`/`agent`), `form_state`, `final`.
+- **agent → client** : audio de l'agent, transcrits (`user`/`agent`), `form_state`,
+  `awaiting_confirmation`, `final`.
 
 À chaque transcript utilisateur, l'**extracteur** met à jour le `FormState` (fusion sans écraser
 un champ confiant) et le nouvel état est poussé au client. La **complétion** (tous les champs
-requis « confiants ») clôt la session en `termine` ; le garde-fou `MAX_USER_TURNS` clôt en
-`incomplet`. Leviers de latence : déclenchement spéculatif, barge-in, backchannel, TTS par phrase,
-cache de prompt (cf. `ARCHITECTURE.md §5`).
+requis « confiants ») ne clôt PAS la session : elle fait passer en **phase récapitulatif** —
+l'agent relit les valeurs (récap déterministe, lu par le TTS) et attend la **validation vocale**
+de l'utilisateur (« oui c'est bon » → `final`/`termine`). Les corrections en phase récap peuvent
+écraser un champ confiant (`allow_overwrite`). L'état du formulaire est aussi poussé au LLM agent
+à chaque tour (message système glissant) pour un dialogue naturel qui ne redemande pas le déjà
+noté. Le garde-fou `MAX_USER_TURNS` clôt en `incomplet` (collecte) ou `termine` (récap : données
+complètes) ; `stop`/déconnexion en récap sauvegarde aussi en `termine`. Leviers de latence :
+déclenchement spéculatif, barge-in, backchannel, TTS par phrase, cache de prompt
+(cf. `ARCHITECTURE.md §5`).
+
+**Correction finale (EPIC 15)** : avec `CORRECTOR_BACKEND=openai_compat`, la machine à états
+devient collecte → **correction** → récap → final. La dictée de la session est gardée en mémoire
+(`SessionTranscript`, répliques numérotées par tour). Elle est vidée à la clôture et n'est jamais
+stockée. À la complétion :
+
+1. l'agent dit une phrase d'attente ;
+2. le correcteur relit toute la dictée et **propose** des corrections (contradiction, format,
+   lexique) ;
+3. `application/live/correction.py` **décide** : un champ confiant n'est modifié que si la dictée
+   le justifie (valeur énoncée, mêmes nombres pour un format, simple orthographe pour le lexique) ;
+4. le récap annonce chaque correction retenue (« J'ai corrigé la dose : 500 mg au lieu de 50 mg. ») ;
+5. `awaiting_confirmation`, `final` et le résultat stocké portent `corrections[]`.
+
+Chaque valeur garde le tour qui l'a produite (`FieldValue.source_turn`).
 
 ---
 
@@ -181,7 +219,8 @@ Base d'URL en prod : `https://$DOMAIN`. Swagger : `/docs`.
 
 ### 5.2 WebSocket live — `/v1/live/{session_id}?token=…`
 Messages entrants : trames binaires audio, `{"type":"end_turn"}`, `{"type":"user_text","text":…}`.
-Messages sortants : `{"type":"transcript",…}`, `{"type":"form_state","values":{champ:{valeur,confiance}}}`,
+Messages sortants : `{"type":"transcript",…}`, `{"type":"form_state","state":{champ:{valeur,confiance}}}`,
+`{"type":"awaiting_confirmation","recap":…}` (formulaire complet, validation vocale attendue),
 `{"type":"final",…}`, audio binaire de l'agent.
 Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session/compte/formulaire introuvable.
 
@@ -253,7 +292,11 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `WHISPERLIVE_URL` | `ws://srv-team-ia:9300` | Serveur STT WhisperLive en ligne de l'équipe |
 | `WHISPER_MODEL` | `small` | Modèle Whisper (`large-v3` si CPU costaud) |
 | `STT_LANGUAGE` | `""` | Vide ⇒ langue du compte/formulaire |
-| `AUDIO_INPUT_RATE` | `24000` | Taux du micro (converti en 16 kHz côté STT) |
+| `STT_LEXICON_ENABLED` | `true` | Lexique global de hotwords (noms ivoiriens/africains + médical) |
+| `STT_LEXICON_DIR` | `""` | Vide ⇒ lexique embarqué (`app/infrastructure/stt/lexicon/`) |
+| `STT_HOTWORDS_MAX_WORDS` | `100` | Cap des hotwords envoyés (fenêtre de prompt Whisper ~224 tokens) |
+| `STT_INITIAL_PROMPT` | `""` | Prompt de domaine transmis au STT (optionnel) |
+| `AUDIO_INPUT_RATE` | `16000` | Taux de l'audio envoyé par le client (la console et le SDK rééchantillonnent en 16 kHz ; un autre taux est converti en 16 kHz côté STT) |
 | `TTS_BACKEND` | `stub` | `piper_http` (Docker) / `piper` (local) |
 | `PIPER_URL` | `http://piper:5000` | Serveur Piper HTTP (backend `piper_http`) |
 | `PIPER_VOICE` / `TTS_VOICE_PATH` | — | Chemin voix `.onnx` |
@@ -278,7 +321,7 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `CORS_ORIGINS` | `[]` | Origines autorisées (JSON) |
 | `SESSION_TOKEN_TTL_SECONDS` | `60` | Durée du jeton éphémère |
 | `RESULT_RETENTION_SECONDS` | `600` | Rétention du formulaire final (PHI) |
-| `MAX_USER_TURNS` | `12` | Garde-fou anti-boucle |
+| `MAX_USER_TURNS` | `20` | Garde-fou anti-boucle (la conversation continue après complétion : récap + validation vocale) |
 
 ---
 

@@ -1,0 +1,31 @@
+# Diagnostics fréquents en consultation (Côte d'Ivoire) avec leur code CIM-10.
+# Syntaxe : terme | code=… — ordre = fréquence en consultation.
+# @domaine: cim10
+# @type: diagnostic
+# @source: CIM-10 OMS (codes usuels, à valider par l'équipe médicale)
+paludisme | code=B54
+paludisme à Plasmodium falciparum | code=B50
+hypertension artérielle essentielle | code=I10
+diabète de type 2 | code=E11
+diabète de type 1 | code=E10
+fièvre typhoïde | code=A01.0
+pneumopathie | code=J18.9
+gastro-entérite infectieuse | code=A09
+infection urinaire | code=N39.0
+infection respiratoire aiguë des voies supérieures | code=J06.9
+drépanocytose | code=D57
+asthme | code=J45
+anémie ferriprive | code=D50
+tuberculose pulmonaire | code=A15
+maladie due au VIH | code=B20
+gastrite | code=K29
+fièvre | code=R50.9
+insuffisance cardiaque | code=I50
+maladie rénale chronique | code=N18
+épilepsie | code=G40
+dengue | code=A90
+rougeole | code=B05
+choléra | code=A00
+méningite à méningocoques | code=A39.0
+conjonctivite | code=H10
+obésité | code=E66

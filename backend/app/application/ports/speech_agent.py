@@ -70,11 +70,17 @@ class AgentTurnEnd:
     """L'agent a fini de parler — le client peut reprendre la parole."""
 
 
+# Code d'erreur : le LLM (GPU) ne répond plus. L'orchestrateur prévient l'utilisateur par un
+# message parlé et clôt la session en « incomplet » au lieu de couper net (LIVE-12.5).
+LLM_UNAVAILABLE = "llm_unavailable"
+
+
 @dataclass(frozen=True)
 class SpeechError:
-    """Erreur côté modèle."""
+    """Erreur côté modèle. `code` qualifie les erreurs gérées (ex. `LLM_UNAVAILABLE`)."""
 
     message: str
+    code: str = ""
 
 
 # Événements émis par le modèle vers le client.
@@ -114,6 +120,48 @@ class TextDrivenSession(Protocol):
     """
 
     async def send_user_text(self, text: str) -> None:
+        ...
+
+
+@runtime_checkable
+class ContextAwareSession(Protocol):
+    """Session acceptant un CONTEXTE de dialogue poussé par l'orchestrateur.
+
+    À chaque tour, l'orchestrateur pousse l'état courant du formulaire (texte construit
+    par `build_dialogue_context`) pour que le LLM sache ce qui est déjà noté et ce qui
+    manque. `phase` (« collecte », « correction » ou « recap ») permet à l'agent d'adapter son
+    comportement (ex. le sandwich coupe son auto-réponse en phase récap : le dialogue de
+    récapitulatif est piloté par l'orchestrateur). Détection par isinstance, comme
+    `TextDrivenSession` ; les agents sans LLM (stub) ne l'implémentent pas.
+    """
+
+    async def update_context(self, context: str, *, phase: str) -> None:
+        ...
+
+
+@runtime_checkable
+class SpeakDirectSession(Protocol):
+    """Session capable de PRONONCER un texte imposé par l'orchestrateur (récapitulatif).
+
+    Le texte est émis tel quel (transcript agent + audio TTS via le flux d'événements
+    existant), sans passer par le LLM. Repli orchestrateur si absent : transcript JSON
+    seul (dev/stub, sans audio).
+    """
+
+    async def say(self, text: str) -> None:
+        ...
+
+
+@runtime_checkable
+class SpellingModeSession(Protocol):
+    """Session dont le STT peut passer en consigne « lettres seulement » (LIVE-17.3).
+
+    Pendant une épellation, la transcription doit rendre des lettres (« K, O, deux S ») et non
+    des mots devinés. Avec Qwen3-Omni (EPIC 14) la consigne change ; avec Whisper on règle
+    l'équivalent (seuil de fin de parole plus long). Capacité optionnelle (isinstance).
+    """
+
+    async def set_spelling_mode(self, on: bool) -> None:
         ...
 
 

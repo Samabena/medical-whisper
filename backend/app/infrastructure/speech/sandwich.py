@@ -25,7 +25,9 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 from app.application.live.segmenter import aiter_sentences
+from app.application.ports.llm import LlmUnavailableError
 from app.application.ports.speech_agent import (
+    LLM_UNAVAILABLE,
     AgentTurnEnd,
     AudioChunk,
     SpeechEndpoint,
@@ -68,32 +70,51 @@ class SandwichSpeechSession:
     reply: ReplyProvider
     voice: str
     language: Language
+    clause_min_chars: int = 60  # segmentation fine (clauses) pour le 1er son ; 0 = phrases seules
 
     def __post_init__(self) -> None:
         self._out: asyncio.Queue[SpeechEvent | None] = asyncio.Queue()
         self._reply_lock = asyncio.Lock()
         self._closed = False
+        self._phase = "collecte"  # « recap » = dialogue piloté par l'orchestrateur
+        self._says: set[asyncio.Task] = set()  # répliques imposées (`say`) en cours
         self._pump = asyncio.create_task(self._pump_stt())
         self._opening = asyncio.create_task(self._dire(self.reply.opening()))
 
     async def _dire(self, source: AsyncIterator[str]) -> None:
-        """Synthétise une réplique agent **par phrase** (TTS pipeliné) puis clôt le tour."""
+        """Synthétise une réplique agent **par phrase/clause**, en STREAMING (TTS pipeliné).
+
+        Chaque phrase est synthétisée en flux : ses chunks PCM sont relayés au fil de l'eau
+        (plusieurs `AudioChunk` par phrase) → premier son plus tôt et lecture gapless côté
+        navigateur. La segmentation fine (clauses) réduit encore la latence du 1er son."""
         async with self._reply_lock:
-            async for phrase in aiter_sentences(source):
-                if self._closed:
-                    return
-                parle = clean_for_tts(phrase)  # texte « parlable » (sans @, #, *, émojis…)
-                if not parle:
-                    continue  # phrase = uniquement des symboles : rien à dire
-                await self._out.put(Transcript(parle, "agent", is_final=False))
-                try:
-                    wav = await self.tts.synthetiser(parle, self.voice)
-                except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
-                    # %r expose le TYPE même quand str(exc) est vide (ex. NotImplementedError
-                    # de create_subprocess_exec sous SelectorEventLoop : uvicorn --reload sur Windows).
-                    logger.warning("TTS en échec : %r", exc)
-                    continue
-                await self._out.put(AudioChunk(wav))
+            try:
+                async for phrase in aiter_sentences(
+                    source, clause_min_chars=self.clause_min_chars
+                ):
+                    if self._closed:
+                        return
+                    parle = clean_for_tts(phrase)  # texte « parlable » (sans @, #, *, émojis…)
+                    if not parle:
+                        continue  # phrase = uniquement des symboles : rien à dire
+                    await self._out.put(Transcript(parle, "agent", is_final=False))
+                    try:
+                        async for pcm in self.tts.stream(parle, self.voice):
+                            if self._closed:
+                                return
+                            if pcm:
+                                await self._out.put(AudioChunk(pcm))
+                    except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
+                        # %r expose le TYPE même quand str(exc) est vide (ex. NotImplementedError
+                        # de create_subprocess_exec sous SelectorEventLoop : uvicorn --reload).
+                        logger.warning("TTS en échec : %r", exc)
+                        continue
+            except LlmUnavailableError as exc:
+                # GPU injoignable : on le signale (l'orchestrateur prévient l'utilisateur et
+                # clôt la session) ; le relais STT/TTS reste vivant pour le message de secours.
+                logger.warning("LLM indisponible : %s", exc)
+                await self._out.put(SpeechError(str(exc), code=LLM_UNAVAILABLE))
+                return
             await self._out.put(AgentTurnEnd())
 
     async def _pump_stt(self) -> None:
@@ -107,7 +128,10 @@ class SandwichSpeechSession:
                 elif isinstance(ev, SttFinal):
                     if ev.text.strip():
                         await self._out.put(Transcript(ev.text, "user", is_final=True))
-                        await self._dire(self.reply.reply(ev.text))
+                        # Hors collecte (correction finale, récap), l'orchestrateur pilote
+                        # le dialogue (récap/corrections/validation) : pas d'auto-réponse LLM.
+                        if self._phase == "collecte":
+                            await self._dire(self.reply.reply(ev.text))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -122,6 +146,34 @@ class SandwichSpeechSession:
     async def end_user_turn(self) -> None:
         await self.stt.end_turn()
 
+    # --- Capacités optionnelles (ContextAwareSession / SpeakDirectSession) ---
+    async def update_context(self, context: str, *, phase: str) -> None:
+        """Pousse l'état du formulaire au LLM et mémorise la phase du dialogue."""
+        self._phase = phase
+        setter = getattr(self.reply, "set_context", None)
+        if setter is not None:
+            setter(context)
+
+    async def set_spelling_mode(self, on: bool) -> None:
+        """Épellation (LIVE-17.3) : relaie la consigne « lettres seulement » au STT s'il la gère."""
+        setter = getattr(self.stt, "set_spelling_mode", None)
+        if setter is not None:
+            await setter(on)
+
+    async def say(self, text: str) -> None:
+        """Prononce un texte imposé (récapitulatif…) : transcript + TTS, hors LLM.
+
+        Lancé en tâche de fond pour ne pas bloquer la boucle d'événements de
+        l'orchestrateur pendant la synthèse ; `_reply_lock` (dans `_dire`) sérialise
+        avec une éventuelle réplique LLM en cours."""
+
+        async def _once() -> AsyncIterator[str]:
+            yield text
+
+        tache = asyncio.create_task(self._dire(_once()))
+        self._says.add(tache)
+        tache.add_done_callback(self._says.discard)
+
     async def events(self) -> AsyncIterator[SpeechEvent]:
         while True:
             ev = await self._out.get()
@@ -131,10 +183,11 @@ class SandwichSpeechSession:
 
     async def close(self) -> None:
         self._closed = True
-        for tache in (self._pump, self._opening):
+        taches = [self._pump, self._opening, *self._says]
+        for tache in taches:
             if not tache.done():
                 tache.cancel()
-        await asyncio.gather(self._pump, self._opening, return_exceptions=True)
+        await asyncio.gather(*taches, return_exceptions=True)
         await self.stt.close()
         await self._out.put(None)
 
@@ -147,6 +200,7 @@ class SandwichSpeechAgent:
     tts: TtsPort
     reply_factory: ReplyFactory
     hotwords: list[str] = field(default_factory=list)  # repli si la session n'en fournit pas
+    clause_min_chars: int = 60  # segmentation fine (clauses) pour réduire la latence du 1er son
 
     async def open(
         self,
@@ -161,5 +215,10 @@ class SandwichSpeechAgent:
         stt = await self.stt_stream.open(language=language, hotwords=mots)
         reply = self.reply_factory(persona, language)
         return SandwichSpeechSession(
-            stt=stt, tts=self.tts, reply=reply, voice=voice, language=language
+            stt=stt,
+            tts=self.tts,
+            reply=reply,
+            voice=voice,
+            language=language,
+            clause_min_chars=self.clause_min_chars,
         )

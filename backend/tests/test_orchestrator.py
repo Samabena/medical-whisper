@@ -45,13 +45,21 @@ class FakeConnection:
 class FakeExtractor:
     """Remplit `nom` dès que le transcript mentionne « Martin »."""
 
-    async def update(self, transcript: str, form: FormDefinition, partiel: FormState) -> FormState:
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
         if "Martin" in transcript:
             partiel.values["nom"] = FieldValue("Martin", Confidence.CONFIANT)
         return partiel
 
 
 async def test_dialogue_complet_jusqu_au_final():
+    """Complétion → récap + attente de VALIDATION VOCALE → final « termine »."""
     form = FormDefinition(
         account_id=1,
         form_id="consult",
@@ -63,10 +71,21 @@ async def test_dialogue_complet_jusqu_au_final():
     await sessions.add(session)
     results = InMemorySessionResultStore()
 
-    agent = StubSpeechAgent(script=[ScriptedTurn("Le patient s'appelle Martin", "Merci")])
+    agent = StubSpeechAgent(
+        script=[
+            ScriptedTurn("Le patient s'appelle Martin", "Merci"),
+            ScriptedTurn("oui c'est bon", "Parfait"),  # validation vocale de l'utilisateur
+        ]
+    )
     agent_session = await agent.open(persona="p", voice="v", language=form_langue())
 
-    conn = FakeConnection([AudioFrame(b"\x01\x02"), Control({"type": "end_turn"})])
+    conn = FakeConnection(
+        [
+            AudioFrame(b"\x01\x02"),
+            Control({"type": "end_turn"}),
+            Control({"type": "end_turn"}),
+        ]
+    )
 
     metrics = InMemoryMetrics()
     uc = RunLiveDialogue(FakeExtractor(), results, sessions, metrics=metrics)
@@ -79,6 +98,11 @@ async def test_dialogue_complet_jusqu_au_final():
     types = [m["type"] for m in conn.sent_json]
     assert "transcript" in types
     assert "form_state" in types
+    # La complétion ne clôt plus : le récapitulatif est annoncé au client…
+    attente = next(m for m in conn.sent_json if m["type"] == "awaiting_confirmation")
+    assert "Martin" in attente["recap"]
+    # …et le final n'arrive qu'APRÈS la validation vocale.
+    assert types.index("awaiting_confirmation") < types.index("final")
     final = next(m for m in conn.sent_json if m["type"] == "final")
     assert final["statut"] == "termine"
     assert final["form"]["nom"]["valeur"] == "Martin"
@@ -92,7 +116,8 @@ async def test_dialogue_complet_jusqu_au_final():
     # Métriques instrumentées (OBS-10.2).
     snap = metrics.snapshot()
     assert snap["counters"]["sessions_completed"] == 1
-    assert snap["counters"]["user_turns"] >= 1
+    assert snap["counters"]["recaps_started"] == 1
+    assert snap["counters"]["user_turns"] >= 2
     assert snap["latencies"]["form_state_latency_ms"]["count"] >= 1
 
 
@@ -109,7 +134,12 @@ async def test_tour_par_texte_remplit_le_formulaire():
 
     agent = StubSpeechAgent()  # aucun script : le tour vient du texte client
     agent_session = await agent.open(persona="p", voice="v", language=form_langue())
-    conn = FakeConnection([Control({"type": "user_text", "text": "le patient s'appelle Martin"})])
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "oui c'est bon"}),  # validation vocale
+        ]
+    )
 
     uc = RunLiveDialogue(FakeExtractor(), results, sessions)
     await asyncio.wait_for(uc.execute(conn, agent_session, form, session), timeout=5)
@@ -122,7 +152,7 @@ async def test_tour_par_texte_remplit_le_formulaire():
 
 
 class _NoopExtractor:
-    async def update(self, transcript, form, partiel):
+    async def update(self, transcript, form, partiel, *, allow_overwrite=False):
         return partiel
 
 
@@ -214,3 +244,205 @@ def form_langue():
     from app.domain.value_objects import Language
 
     return Language.FR
+
+
+# --- Phase récapitulatif : corrections, validation, garde-fous -----------------
+
+
+class OverwritingExtractor:
+    """Extracteur qui pose `nom` selon le prénom cité — n'écrase que si autorisé."""
+
+    def __init__(self) -> None:
+        self.overwrite_calls: list[bool] = []
+
+    async def update(
+        self,
+        transcript: str,
+        form: FormDefinition,
+        partiel: FormState,
+        *,
+        allow_overwrite: bool = False,
+    ) -> FormState:
+        self.overwrite_calls.append(allow_overwrite)
+        nouveau = None
+        if "Martin" in transcript:
+            nouveau = "Martin"
+        elif "Dupont" in transcript:
+            nouveau = "Dupont"
+        if nouveau is not None:
+            existant = partiel.values.get("nom")
+            if existant is None or allow_overwrite:
+                partiel = FormState(values=dict(partiel.values))
+                partiel.values["nom"] = FieldValue(nouveau, Confidence.CONFIANT)
+        return partiel
+
+
+def _form_nom() -> FormDefinition:
+    return FormDefinition(
+        account_id=1, form_id="consult", titre="Consultation",
+        fields=[FormField("nom", "Nom", FieldType.STRING, required=True)],
+    )
+
+
+async def _run(conn, agent_session, form, session, extractor, **kwargs):
+    sessions = InMemorySessionRepo()
+    await sessions.add(session)
+    results = InMemorySessionResultStore()
+    uc = RunLiveDialogue(extractor, results, sessions, **kwargs)
+    await asyncio.wait_for(uc.execute(conn, agent_session, form, session), timeout=5)
+    return results
+
+
+async def test_correction_en_recap_ecrase_le_champ_confiant():
+    """« non, le nom c'est Dupont » en phase récap corrige la valeur, sans clore."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    extractor = OverwritingExtractor()
+    agent = StubSpeechAgent()
+    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "non, le nom c'est Dupont"}),  # correction
+            Control({"type": "user_text", "text": "oui c'est bon"}),  # validation
+        ]
+    )
+    results = await _run(conn, agent_session, form, session, extractor)
+
+    # L'extraction en phase récap est bien passée en mode écrasement.
+    assert True in extractor.overwrite_calls
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
+    assert final["form"]["nom"]["valeur"] == "Dupont"  # la correction a gagné
+    # Après la correction, l'agent a relu le champ corrigé (accusé) avant validation.
+    transcripts_agent = [
+        m["text"] for m in conn.sent_json
+        if m.get("type") == "transcript" and m.get("speaker") == "agent"
+    ]
+    assert any("Dupont" in t for t in transcripts_agent)
+    assert (await results.get(session.id))["formulaire"]["nom"]["valeur"] == "Dupont"
+
+
+async def test_infirmation_sans_valeur_relance_sans_clore():
+    """« non » sans nouvelle valeur → demande de précision, la session reste ouverte."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent = StubSpeechAgent()
+    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "non"}),
+            Control({"type": "user_text", "text": "oui c'est bon"}),
+        ]
+    )
+    await _run(conn, agent_session, form, session, OverwritingExtractor())
+
+    types = [m["type"] for m in conn.sent_json]
+    assert types.count("final") == 1
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"  # clos seulement à la validation explicite
+
+
+async def test_plafond_en_recap_clot_en_termine():
+    """Plafond de tours atteint en phase récap → « termine » (les données sont là)."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent = StubSpeechAgent()
+    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "euh attends je réfléchis"}),  # tour 2 = plafond
+        ]
+    )
+    results = await _run(
+        conn, agent_session, form, session, OverwritingExtractor(), max_user_turns=2
+    )
+
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
+    assert (await results.get(session.id))["statut"] == "termine"
+
+
+async def test_stop_en_recap_sauvegarde_termine():
+    """`stop` (ou déconnexion) pendant le récap : le formulaire complet est sauvegardé."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent = StubSpeechAgent()
+    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "stop"}),
+        ]
+    )
+    results = await _run(conn, agent_session, form, session, OverwritingExtractor())
+
+    stored = await results.get(session.id)
+    assert stored is not None and stored["statut"] == "termine"
+    assert stored["formulaire"]["nom"]["valeur"] == "Martin"
+    assert session.statut is SessionStatus.COMPLETED
+
+
+class ContextRecorderAgent(FakeTextAgent):
+    """FakeTextAgent + capacités ContextAware/SpeakDirect (enregistre tout)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contexts: list[tuple[str, str]] = []  # (phase, contexte)
+        self.said: list[str] = []
+
+    async def update_context(self, context: str, *, phase: str) -> None:
+        self.contexts.append((phase, context))
+
+    async def say(self, text: str) -> None:
+        self.said.append(text)
+
+
+async def test_contexte_pousse_a_l_agent_et_say_pour_le_recap():
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    sessions = InMemorySessionRepo()
+    await sessions.add(session)
+    agent = ContextRecorderAgent()
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "bonjour"}),  # collecte, incomplet
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),  # complet
+            Control({"type": "user_text", "text": "oui c'est bon"}),
+        ]
+    )
+    uc = RunLiveDialogue(FakeExtractor(), InMemorySessionResultStore(), sessions)
+    await asyncio.wait_for(uc.execute(conn, agent, form, session), timeout=5)
+
+    # Contexte poussé en collecte (champ manquant) puis en récap (complet).
+    phases = [p for p, _ in agent.contexts]
+    assert "collecte" in phases and "recap" in phases
+    ctx_collecte = next(c for p, c in agent.contexts if p == "collecte")
+    assert "manquant" in ctx_collecte
+    # Le récapitulatif a été prononcé via say() (capacité SpeakDirectSession).
+    assert any("Martin" in t for t in agent.said)
+    # En phase récap, le user_text n'est PAS transmis à l'agent conversationnel.
+    assert "oui c'est bon" not in agent.user_texts
+
+
+async def test_recap_sans_say_replie_sur_transcript_json():
+    """Agent sans capacité say (stub) : le récap part en transcript JSON simple."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent = StubSpeechAgent()
+    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "oui c'est bon"}),
+        ]
+    )
+    await _run(conn, agent_session, form, session, OverwritingExtractor())
+
+    recaps = [
+        m for m in conn.sent_json
+        if m.get("type") == "transcript" and m.get("speaker") == "agent" and "Martin" in m.get("text", "")
+    ]
+    assert recaps  # le récapitulatif a bien été envoyé au client malgré l'absence de TTS

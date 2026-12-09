@@ -30,6 +30,8 @@ router = APIRouter(prefix="/v1/integration", tags=["Intégration"])
 
 class CreerSessionRequete(BaseModel):
     form_id: str
+    # Pseudonyme opaque du médecin (lexique propre à chaque médecin, INNO-19.2). Jamais un nom.
+    practitioner_id: str | None = None
 
 
 class CreerSessionReponse(BaseModel):
@@ -77,7 +79,7 @@ async def creer_session(
     config: Settings = Depends(deps.settings),
 ) -> CreerSessionReponse:
     uc = StartLiveSession(forms, sessions, tokens, config.session_token_ttl_seconds)
-    res = await uc.execute(account, body.form_id)
+    res = await uc.execute(account, body.form_id, body.practitioner_id)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).
     await usage.record(UsageRecord(account_id=account.id, endpoint="session_create"))
     return CreerSessionReponse(

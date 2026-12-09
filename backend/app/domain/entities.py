@@ -6,22 +6,45 @@ Dataclasses pures (stdlib uniquement). Les invariants métier sont validés dans
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.domain.errors import ValidationError
 from app.domain.value_objects import (
+    WEBHOOK_EVENTS_CONFIGURABLES,
     Confidence,
+    DeliveryStatus,
     FieldType,
     FormStatus,
     Language,
+    PRACTITIONER_DOMAINS,
     SessionStatus,
+    TermSource,
+    TermStatus,
+    WebhookMode,
 )
 
 
 def _now() -> datetime:
     return datetime.now(tz=timezone.utc)
+
+
+_PSEUDONYME = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+
+def validate_practitioner_id(value: str) -> None:
+    """Le médecin est désigné par un PSEUDONYME opaque fourni par la plateforme (INNO-19.2).
+
+    Refusé : vide, trop long, caractères hors `[A-Za-z0-9_.:-]` (donc aucun e-mail, aucun espace
+    de « Prénom Nom »), ou suite de 8 chiffres et plus (numéro de téléphone, d'ordre…).
+    """
+    if not _PSEUDONYME.match(value or "") or re.fullmatch(r"[\d.:+-]{8,}", value):
+        raise ValidationError(
+            "practitioner_id doit être un pseudonyme opaque (lettres, chiffres, _ . : -), "
+            "jamais un nom, un e-mail ni un numéro."
+        )
 
 
 @dataclass
@@ -111,6 +134,15 @@ class LiveSession:
     statut: SessionStatus = SessionStatus.PENDING
     cree_a: datetime = field(default_factory=_now)
     expires_at: datetime | None = None
+    # Pseudonyme du médecin fourni par la plateforme (INNO-19.2) : jamais un nom ni un e-mail.
+    practitioner_id: str | None = None
+    # Compteurs de la session (métadonnées, aucune valeur clinique) : par session et par médecin.
+    nb_epellations: int = 0
+    nb_corrections: int = 0
+
+    def __post_init__(self) -> None:
+        if self.practitioner_id is not None:
+            validate_practitioner_id(self.practitioner_id)
 
 
 @dataclass
@@ -125,10 +157,30 @@ class UsageRecord:
 
 @dataclass
 class FieldValue:
-    """Valeur extraite d'un champ + sa confiance."""
+    """Valeur extraite d'un champ + sa confiance.
+
+    `source_turn` : numéro du tour de parole d'où vient la valeur (rattachement pour la
+    correction finale et la réécoute du passage, EPIC 15/19). Jamais sérialisé vers le client.
+    """
 
     valeur: object | None = None
     confiance: Confidence = Confidence.MANQUANT
+    source_turn: int | None = None
+
+
+@dataclass(frozen=True)
+class FieldCorrection:
+    """Correction d'un champ par la relecture finale de la dictée (EPIC 15).
+
+    `type` : « contradiction » (la dictée dit autre chose plus loin), « format »
+    (normalisation date/dose/unité) ou « lexique » (orthographe d'un terme connu).
+    """
+
+    champ: str
+    ancienne: object | None
+    nouvelle: object
+    raison: str = ""
+    type: str = "contradiction"
 
 
 @dataclass
@@ -136,3 +188,86 @@ class FormState:
     """État courant d'un formulaire en cours de remplissage (EPIC 8)."""
 
     values: dict[str, FieldValue] = field(default_factory=dict)
+
+
+@dataclass
+class WebhookEndpoint:
+    """URL de webhook déclarée par un compte (EPIC 16) : un point de livraison par compte.
+
+    Le secret de signature ne peut pas être haché (il sert à signer) : il est stocké
+    CHIFFRÉ (`secret_chiffre`) ; `secret_precedent_chiffre` reste valide pendant une
+    rotation, le temps que la plateforme bascule, puis il est retiré.
+    """
+
+    account_id: int
+    url: str
+    secret_chiffre: str
+    events: list[str] = field(default_factory=lambda: ["session.completed", "session.incomplete"])
+    mode: WebhookMode = WebhookMode.LEGER
+    actif: bool = True
+    secret_precedent_chiffre: str | None = None
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        if not self.url.lower().startswith("https://"):
+            raise ValidationError("L'URL du webhook doit être en HTTPS.")
+        inconnus = [e for e in self.events if e not in WEBHOOK_EVENTS_CONFIGURABLES]
+        if inconnus:
+            raise ValidationError(f"Événements inconnus : {', '.join(inconnus)}.")
+        if "form.updated" in self.events and self.mode is not WebhookMode.COMPLET:
+            raise ValidationError(
+                "form.updated contient des valeurs du formulaire : il exige le mode complet."
+            )
+
+    def wants(self, event_type: str) -> bool:
+        """Le compte veut-il cet événement ? (`webhook.test` est toujours accepté.)"""
+        return self.actif and (event_type == "webhook.test" or event_type in self.events)
+
+
+@dataclass
+class WebhookDelivery:
+    """Journal d'une livraison de webhook — métadonnées seulement, JAMAIS de donnée clinique."""
+
+    event_id: str
+    account_id: int
+    event_type: str
+    session_id: str | None = None
+    statut: DeliveryStatus = DeliveryStatus.PENDING
+    tentatives: int = 0
+    derniere_erreur: str = ""  # ex. « HTTP 503 », « délai dépassé » — jamais le corps
+    prochain_essai: datetime | None = None
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+    maj_a: datetime = field(default_factory=_now)
+
+
+@dataclass
+class PractitionerTerm:
+    """Terme du lexique propre à un médecin (INNO-19.2) : vocabulaire, jamais une personne.
+
+    Proposé par une épellation confirmée ou une correction finale, ou saisi par l'admin ;
+    utilisé seulement une fois VALIDÉ. Le domaine « noms » est interdit par construction.
+    """
+
+    account_id: int
+    practitioner_id: str
+    term: str
+    domain: str
+    source: TermSource
+    statut: TermStatus = TermStatus.PROPOSE
+    occurrences: int = 1
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+    maj_a: datetime = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        validate_practitioner_id(self.practitioner_id)
+        self.term = (self.term or "").strip()
+        if not self.term or len(self.term) > 120:
+            raise ValidationError("Un terme du lexique fait de 1 à 120 caractères.")
+        if self.domain not in PRACTITIONER_DOMAINS:
+            raise ValidationError(
+                f"Domaine {self.domain!r} refusé : le lexique d'un médecin n'accepte que "
+                f"{', '.join(PRACTITIONER_DOMAINS)} (jamais de noms de personnes)."
+            )

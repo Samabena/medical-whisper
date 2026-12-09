@@ -59,7 +59,9 @@ curl -X POST https://api.voice-to-form/v1/integration/sessions \
 ### 3 — Frontend client : dialogue temps réel
 ```ts
 const ws = new WebSocket(`${ws_url}?token=${token}`);   // micro 24 kHz ↔ voix de l'agent
-ws.onmessage = (e) => {/* {type:"form_state"} → MAJ formulaire en direct ; {type:"final"} → fini */};
+ws.onmessage = (e) => {/* {type:"form_state"} → MAJ formulaire en direct ;
+  {type:"awaiting_confirmation"} → récap vocal, l'utilisateur valide À LA VOIX ;
+  {type:"final"} → fini */};
 ```
 
 ### 4 — Backend client : récupérer le résultat
@@ -73,8 +75,8 @@ curl https://api.voice-to-form/v1/integration/sessions/$SID/result -H "X-API-Key
 ## Statuts & erreurs
 | `statut` (résultat) | Sens |
 |---------------------|------|
-| `termine` | Champs requis complétés |
-| `incomplet` | Clôture après trop de tours (champs requis à vérifier) |
+| `termine` | Champs requis complétés **et validés vocalement** par l'utilisateur (récapitulatif + « oui c'est bon ») |
+| `incomplet` | Clôture après trop de tours pendant la collecte (champs requis à vérifier) |
 
 | Code | Sens |
 |------|------|

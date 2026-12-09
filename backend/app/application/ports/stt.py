@@ -71,6 +71,19 @@ class SttSession(Protocol):
 
 
 @runtime_checkable
+class UtteranceTranscriberPort(Protocol):
+    """Transcription d'une phrase COMPLÈTE (audio découpé par le VAD), sans partiels.
+
+    Cas d'un modèle qui écoute l'audio d'un bloc (Qwen3-Omni, EPIC 13/14) ; `prompt` porte la
+    consigne de transcription et le lexique (pas de hotwords natifs).
+    """
+
+    async def transcribe(self, pcm16k: bytes, *, prompt: str) -> str:
+        """`pcm16k` : PCM s16le 16 kHz mono. Rend le texte entendu ('' si rien)."""
+        ...
+
+
+@runtime_checkable
 class SttStreamPort(Protocol):
     """Fabrique de sessions STT, conditionnée par la langue et les hotwords du formulaire."""
 

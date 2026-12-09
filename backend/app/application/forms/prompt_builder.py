@@ -6,8 +6,12 @@ les instructions d'extraction. La persona vocale (EPIC 4.2) réutilisera ces des
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from typing import Sequence
+
 from app.domain.entities import FormDefinition, FormField
-from app.domain.value_objects import FieldType, Language
+from app.domain.value_objects import FieldType, Language, LexiconEntry
 
 # FieldType → type de base JSON (tous les champs sont nullable : le LLM met null si absent).
 _TYPE_JSON: dict[FieldType, str] = {
@@ -97,6 +101,208 @@ def build_hotwords(form: FormDefinition) -> list[str]:
     return hotwords
 
 
+CORRECTION_TYPES = ("contradiction", "format", "lexique")
+
+
+def build_correction_schema(form: FormDefinition) -> dict:
+    """Schéma JSON de la correction finale : liste de corrections sur les champs du formulaire."""
+    return {
+        "type": "object",
+        "properties": {
+            "corrections": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "champ": {"type": "string", "enum": [f.name for f in form.fields]},
+                        "ancienne": {"type": ["string", "number", "boolean", "null"]},
+                        "nouvelle": {"type": ["string", "number", "boolean"]},
+                        "type": {"type": "string", "enum": list(CORRECTION_TYPES)},
+                        "raison": {"type": "string"},
+                    },
+                    "required": ["champ", "ancienne", "nouvelle", "type", "raison"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["corrections"],
+        "additionalProperties": False,
+    }
+
+
+def build_correction_prompt(form: FormDefinition) -> str:
+    """Consigne de la relecture finale (EPIC 15) : cohérence, formats, lexique — sans inventer."""
+    langue = _langue(form)
+    champs = "\n".join(f"- {f.name} : {_description(f, langue)}" for f in form.fields)
+    if langue is Language.FR:
+        return (
+            "Tu relis la dictée complète d'un médecin et le formulaire rempli au fil de l'eau. "
+            "Propose UNIQUEMENT les corrections nécessaires :\n"
+            "- contradiction : la dictée donne plus loin une autre valeur (« pardon, 500 mg ») ; "
+            "la nouvelle valeur doit être celle réellement énoncée ;\n"
+            "- format : normaliser sans changer l'information (date en AAAA-MM-JJ, dose avec "
+            "son unité, nombres en chiffres) ;\n"
+            "- lexique : corriger l'orthographe d'un médicament, d'un diagnostic ou d'un terme "
+            "médical connu.\n"
+            "Ne modifie jamais une valeur que la dictée ne contredit pas. N'invente aucune "
+            "valeur absente de la dictée. Pour chaque correction, donne le champ, l'ancienne "
+            "valeur, la nouvelle, le type et une raison courte. Liste vide si tout est "
+            "cohérent.\n\nChamps :\n" + champs
+        )
+    return (
+        "You review a clinician's complete dictation and the form filled turn by turn. "
+        "Propose ONLY the necessary corrections:\n"
+        "- contradiction: the dictation later states another value; use the value actually "
+        "stated;\n"
+        "- format: normalize without changing the information (date as YYYY-MM-DD, dose with "
+        "unit, numbers as digits);\n"
+        "- lexique: fix the spelling of a known drug, diagnosis or medical term.\n"
+        "Never change a value the dictation does not contradict. Never invent a value absent "
+        "from the dictation. For each correction give the field, old value, new value, type "
+        "and a short reason. Empty list if everything is consistent.\n\nFields:\n" + champs
+    )
+
+
+# --- Lexique dans la consigne (LEX-18.1) ------------------------------------------------
+DEFAULT_TERMS_BUDGET_TOKENS = 600
+
+# Domaines du lexique utiles à un champ, d'après son nom, son label et sa description.
+_DOMAINES_PAR_MOT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"\b(nom|prenom|patronyme|name)", ("noms",)),
+    (r"\b(medicament|traitement|molecule|prescription|ordonnance|posologie|drug|medication)",
+     ("medicaments", "abreviations")),
+    (r"\b(diagnostic|pathologie|maladie|antecedent|affection|diagnosis|motif)",
+     ("cim10", "pathologies", "abreviations")),
+    (r"\b(examen|acte|bilan|analyse|imagerie|biologie|exam|test)", ("actes", "abreviations")),
+    (r"\b(constante|tension|observation|note|clinique|synthese|compte)", ("abreviations",)),
+)
+
+
+def estimate_tokens(text: str) -> int:
+    """Estimation prudente du nombre de tokens (≈ 3 caractères par token en français)."""
+    return -(-len(text) // 3)
+
+
+def relevant_domains(form: FormDefinition) -> list[str]:
+    """Domaines du lexique concernés par les champs du formulaire, par ordre d'apparition."""
+    domaines: list[str] = []
+    for f in form.fields:
+        domaines.extend(d for d in field_domains(f) if d not in domaines)
+    return domaines
+
+
+def field_domains(f: FormField) -> list[str]:
+    """Domaines du lexique d'un champ (« Traitement » → médicaments, abréviations)."""
+    texte = unicodedata.normalize("NFD", f"{f.name} {f.label} {f.description}".lower())
+    texte = "".join(c for c in texte if unicodedata.category(c) != "Mn").replace("_", " ")
+    domaines: list[str] = []
+    for motif, doms in _DOMAINES_PAR_MOT:
+        if re.search(motif, texte):
+            domaines.extend(d for d in doms if d not in domaines)
+    return domaines
+
+
+def select_lexicon_terms(
+    form: FormDefinition,
+    entries: Sequence[LexiconEntry],
+    budget_tokens: int = DEFAULT_TERMS_BUDGET_TOKENS,
+) -> list[str]:
+    """Termes à injecter dans la consigne, bornés à `budget_tokens`.
+
+    Vocabulaire du formulaire d'abord, puis seulement les domaines du lexique que ses champs
+    concernent, à tour de rôle (tête de fichier = plus fréquent). Le reste du lexique, quelle
+    que soit sa taille, n'entre jamais dans la consigne.
+    """
+    choisis: list[str] = []
+    vus: set[str] = set()
+    cout = 0
+
+    def ajouter(terme: str) -> bool:
+        nonlocal cout
+        cle = terme.strip().casefold()
+        if not cle or cle in vus:
+            return True
+        prix = estimate_tokens(terme + ", ")
+        if cout + prix > budget_tokens:
+            return False
+        vus.add(cle)
+        choisis.append(terme.strip())
+        cout += prix
+        return True
+
+    for terme in build_hotwords(form):
+        if not ajouter(terme):
+            return choisis
+    files = [[e.term for e in entries if e.domain == d] for d in relevant_domains(form)]
+    rang = 0
+    while any(rang < len(f) for f in files):
+        for f in files:
+            if rang < len(f) and not ajouter(f[rang]):
+                return choisis
+        rang += 1
+    return choisis
+
+
+def build_transcription_prompt(
+    form: FormDefinition,
+    terms: list[str] | None = None,
+    *,
+    entries: Sequence[LexiconEntry] | None = None,
+    budget_tokens: int | None = None,
+) -> str:
+    """Consigne de transcription pour un modèle qui ÉCOUTE l'audio (Qwen3-Omni, EPIC 13/14).
+
+    Omni n'a pas de mécanisme de hotwords comme Whisper : le lexique devient une ligne de la
+    consigne. Avec `entries` (lexique structuré), seuls les termes du formulaire en cours et
+    des domaines qu'il concerne sont retenus, et la consigne entière tient dans
+    `budget_tokens` (LEX-18.1). Le modèle doit rendre UNIQUEMENT le texte entendu.
+    """
+    langue = _langue(form)
+    if entries is not None:
+        budget = budget_tokens or (DEFAULT_TERMS_BUDGET_TOKENS + 150)
+        socle = estimate_tokens(build_transcription_prompt(form, []) + " … : .")
+        termes = select_lexicon_terms(form, entries, max(0, budget - socle - 30))
+    else:
+        termes = terms if terms is not None else build_hotwords(form)
+    liste = ", ".join(t for t in termes if t.strip())
+    if langue is Language.FR:
+        consigne = (
+            "Transcris mot pour mot ce que dit la personne dans l'audio, en français. Rends "
+            "uniquement le texte entendu, sans commentaire, sans traduction et sans corriger "
+            "le locuteur. Écris les nombres en chiffres."
+        )
+        if liste:
+            consigne += f" Orthographe à privilégier pour ces termes s'ils sont prononcés : {liste}."
+        return consigne
+    consigne = (
+        "Transcribe verbatim what the person says in the audio. Return only the spoken text, "
+        "with no comment, no translation and no correction. Write numbers as digits."
+    )
+    if liste:
+        consigne += f" Preferred spelling for these terms if spoken: {liste}."
+    return consigne
+
+
+def build_spelling_transcription_prompt(language: Language) -> str:
+    """Consigne « lettres seulement » pendant une épellation (LIVE-17.3).
+
+    Le texte rendu est ensuite assemblé par `application/live/spelling.py` (déterministe) :
+    le modèle ne doit surtout pas deviner le mot.
+    """
+    if language is Language.FR:
+        return (
+            "La personne épelle un mot lettre par lettre. Transcris uniquement ce qui est dit, "
+            "lettre par lettre, séparé par des virgules, avec les indications telles quelles "
+            "(« deux L », « accent aigu », « tiret », « apostrophe », « comme Anatole »). "
+            "Ne reconstitue jamais le mot et n'ajoute rien."
+        )
+    return (
+        "The person is spelling a word letter by letter. Transcribe only what is said, letter by "
+        "letter, separated by commas, keeping cues as spoken (\"double L\", \"dash\", "
+        "\"apostrophe\", \"as in\"). Never reconstruct the word and add nothing."
+    )
+
+
 def build_persona(form: FormDefinition) -> str:
     """Instructions de persona vocale (FORM-4.2), dérivées de la MÊME FormDefinition (DRY).
 
@@ -109,12 +315,12 @@ def build_persona(form: FormDefinition) -> str:
         liste = ", ".join(requis) if requis else "(aucun champ obligatoire)"
         return (
             f"Tu es un assistant vocal médical qui aide un soignant à remplir le formulaire "
-            f"« {form.titre} ». Parle français, pose des questions courtes, une à la fois, pour "
-            f"obtenir les informations manquantes. Champs obligatoires : {liste}."
+            f"« {form.titre} ». Parle français et conduis un échange naturel et bienveillant "
+            f"pour recueillir les informations manquantes. Champs obligatoires : {liste}."
         )
     liste = ", ".join(requis) if requis else "(no required fields)"
     return (
         f"You are a medical voice assistant helping a clinician fill in the form "
-        f"« {form.titre} ». Speak English, ask short questions, one at a time, to obtain the "
+        f"« {form.titre} ». Speak English and lead a natural, caring exchange to collect the "
         f"missing information. Required fields: {liste}."
     )

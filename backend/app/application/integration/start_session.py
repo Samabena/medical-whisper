@@ -39,7 +39,9 @@ class StartLiveSession:
         self._tokens = tokens
         self._ttl = ttl_seconds
 
-    async def execute(self, account: Account, form_id: str) -> StartLiveSessionResult:
+    async def execute(
+        self, account: Account, form_id: str, practitioner_id: str | None = None
+    ) -> StartLiveSessionResult:
         form = await self._forms.get(account.id, form_id)
         if form is None:
             raise NotFoundError(f"Formulaire {form_id!r} introuvable pour ce compte.")
@@ -50,6 +52,7 @@ class StartLiveSession:
             form_id=form_id,
             statut=SessionStatus.PENDING,
             expires_at=expires_at,
+            practitioner_id=practitioner_id or None,  # pseudonyme validé par le domaine
         )
         await self._sessions.add(session)
 

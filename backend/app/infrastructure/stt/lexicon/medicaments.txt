@@ -1,0 +1,165 @@
+# Médicaments courants en Côte d'Ivoire (DCI + marques usuelles),
+# @domaine: medicaments
+# @type: dci
+# @source: liste nationale des médicaments essentiels / OMS (majuscule initiale = nom commercial)
+# base : liste nationale des médicaments essentiels / OMS. Ordre = fréquence.
+paracétamol
+artéméther-luméfantrine
+Coartem
+artésunate-amodiaquine
+artésunate
+amodiaquine
+quinine
+sulfadoxine-pyriméthamine
+Fansidar
+dihydroartémisinine-pipéraquine
+amoxicilline
+amoxicilline-acide clavulanique
+Augmentin
+ceftriaxone
+métronidazole
+cotrimoxazole
+ciprofloxacine
+gentamicine
+azithromycine
+érythromycine
+doxycycline
+pénicilline
+ampicilline
+céfixime
+ibuprofène
+diclofénac
+aspirine
+acide acétylsalicylique
+Efferalgan
+Doliprane
+oméprazole
+ranitidine
+métoclopramide
+dompéridone
+Smecta
+diosmectite
+lopéramide
+sels de réhydratation orale
+SRO
+fer-acide folique
+sulfate ferreux
+acide folique
+albendazole
+mébendazole
+praziquantel
+ivermectine
+niclosamide
+amlodipine
+nifédipine
+captopril
+énalapril
+lisinopril
+hydrochlorothiazide
+furosémide
+méthyldopa
+aténolol
+propranolol
+bisoprolol
+losartan
+spironolactone
+metformine
+glibenclamide
+gliclazide
+insuline
+salbutamol
+Ventoline
+béclométasone
+prednisolone
+prednisone
+dexaméthasone
+hydrocortisone
+diazépam
+phénobarbital
+carbamazépine
+acide valproïque
+chlorpromazine
+halopéridol
+amitriptyline
+fluconazole
+kétoconazole
+nystatine
+griséofulvine
+miconazole
+aciclovir
+zidovudine
+lamivudine
+ténofovir
+éfavirenz
+névirapine
+dolutégravir
+isoniazide
+rifampicine
+pyrazinamide
+éthambutol
+streptomycine
+vitamine C
+vitamine A
+zinc
+calcium
+magnésium
+chloroquine
+méfloquine
+proguanil
+atovaquone
+cimétidine
+charbon activé
+bromhexine
+carbocistéine
+codéine
+tramadol
+morphine
+lidocaïne
+adrénaline
+atropine
+ocytocine
+misoprostol
+méthylergométrine
+sulfate de magnésium
+pentamidine
+dapsone
+clofazimine
+benzoate de benzyle
+perméthrine
+povidone iodée
+Bétadine
+éosine
+chlorhexidine
+Ringer lactate
+glucose
+Bactrim
+benzathine benzylpénicilline
+cloxacilline
+tinidazole
+primaquine
+artéméther
+loratadine
+cétirizine
+chlorphénamine
+prométhazine
+phloroglucinol
+Spasfon
+butylscopolamine
+Buscopan
+lactulose
+Lasilix
+atorvastatine
+clopidogrel
+héparine
+énoxaparine
+kétoprofène
+piroxicam
+naproxène
+acide tranexamique
+sulfate de fer
+mébévérine
+oresol
+halofantrine
+Panadol
+Flagyl
+Clamoxyl

@@ -1,0 +1,227 @@
+# Pathologies, maladies et signes cliniques fréquents en Afrique de l'Ouest
+# @domaine: pathologies
+# @type: pathologie
+# @source: profil épidémiologique OMS Côte d'Ivoire
+# (ordre = fréquence en consultation, profil épidémiologique OMS Côte d'Ivoire).
+paludisme
+palu
+fièvre typhoïde
+typhoïde
+anémie
+gastro-entérite
+infection respiratoire aiguë
+diarrhée
+fièvre
+toux
+rhume
+grippe
+hypertension artérielle
+diabète
+drépanocytose
+tuberculose
+VIH
+sida
+hépatite B
+hépatite virale
+pneumonie
+bronchite
+bronchiolite
+asthme
+angine
+otite
+sinusite
+rhinopharyngite
+amygdalite
+conjonctivite
+dermatose
+gale
+teigne
+mycose
+infection urinaire
+cystite
+pyélonéphrite
+prostatite
+ulcère gastrique
+gastrite
+reflux gastro-œsophagien
+colopathie
+constipation
+hémorroïdes
+appendicite
+hernie
+parasitose intestinale
+amibiase
+ascaridiose
+ankylostomiase
+oxyurose
+téniase
+bilharziose
+schistosomiase
+onchocercose
+filariose lymphatique
+loase
+dracunculose
+trypanosomiase
+maladie du sommeil
+leishmaniose
+ulcère de Buruli
+lèpre
+pian
+choléra
+dengue
+fièvre jaune
+chikungunya
+zika
+méningite
+rougeole
+rubéole
+varicelle
+coqueluche
+tétanos
+poliomyélite
+diphtérie
+fièvre hémorragique
+Ebola
+rage
+leptospirose
+brucellose
+malnutrition
+kwashiorkor
+marasme
+carence en fer
+carence en iode
+goitre
+rachitisme
+béribéri
+scorbut
+prééclampsie
+éclampsie
+hypertension gravidique
+diabète gestationnel
+avortement
+hémorragie du post-partum
+fausse couche
+grossesse extra-utérine
+infection puerpérale
+paludisme grave
+paludisme gestationnel
+insuffisance rénale
+insuffisance cardiaque
+insuffisance hépatique
+cirrhose
+accident vasculaire cérébral
+cardiopathie
+arythmie
+angine de poitrine
+infarctus
+thrombose
+phlébite
+varices
+dyslipidémie
+goutte
+arthrose
+polyarthrite
+rhumatisme
+ostéoporose
+lombalgie
+sciatique
+cervicalgie
+myalgie
+arthralgie
+céphalées
+migraine
+vertiges
+asthénie
+fatigue
+malaise
+syncope
+convulsions
+épilepsie
+dépression
+anxiété
+insomnie
+psychose
+dyspnée
+palpitations
+œdème
+déshydratation
+fièvre au long cours
+splénomégalie
+hépatomégalie
+ictère
+prurit
+éruption cutanée
+plaie
+brûlure
+abcès
+furoncle
+cellulite
+panaris
+morsure de serpent
+traumatisme
+fracture
+entorse
+luxation
+cataracte
+glaucome
+trachome
+cécité
+surdité
+carie dentaire
+gingivite
+cancer du col de l'utérus
+cancer du sein
+cancer de la prostate
+fibrome utérin
+infertilité
+ménopause
+dysménorrhée
+hépatite C
+filariose
+zona
+fièvre de Lassa
+COVID
+rhinite
+candidose
+giardiase
+helminthiase
+carence martiale
+avitaminose
+drépanocytaire
+crise vaso-occlusive
+ascite
+AVC
+glomérulonéphrite
+péritonite
+occlusion intestinale
+avortement spontané
+fistule obstétricale
+salpingite
+infection sexuellement transmissible
+gonococcie
+syphilis
+chlamydiose
+kyste ovarien
+cancer du col
+frissons
+courbatures
+plaie infectée
+envenimation
+intoxication alimentaire
+allergie
+urticaire
+adénopathie
+otalgie
+odynophagie
+épistaxis
+hématurie
+dysurie
+pollakiurie
+vomissements
+nausées
+douleur abdominale
+douleur thoracique
+tachycardie
+hypotension
+hypoglycémie
+hyperglycémie

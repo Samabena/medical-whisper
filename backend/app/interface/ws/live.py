@@ -14,12 +14,16 @@ from fastapi import APIRouter, Depends, Query, WebSocket
 
 from app.application.live.connection import AudioFrame, ClientMessage, Closed, Control
 from app.application.live.orchestrator import RunLiveDialogue
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.replay import ReplayGuard
 from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import SpeechAgentPort
+from app.application.coherence.checker import CoherenceChecker
+from app.application.lexicon.practitioner import PractitionerLexicon
+from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.errors import UnauthorizedError
 from app.infrastructure.config import Settings
@@ -84,8 +88,12 @@ async def live(
     agent: SpeechAgentPort = Depends(deps.speech_agent),
     results: SessionResultStore = Depends(deps.result_store),
     extractor: FormExtractorPort = Depends(deps.extractor),
+    corrector: FormCorrectorPort | None = Depends(deps.corrector),
+    coherence: CoherenceChecker | None = Depends(deps.coherence_checker),
+    events: SessionEventsPort | None = Depends(deps.session_events),
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
+    practitioner_lexicon: PractitionerLexicon = Depends(deps.practitioner_lexicon),
 ) -> None:
     # 1) Jeton : signature/expiration + correspondance session + usage unique.
     try:
@@ -125,6 +133,13 @@ async def live(
 
     persona = account.persona_prompt or build_persona(form)
     hotwords = build_hotwords(form)  # lexique du formulaire → biais STT (FORM-4.2)
+    # Lexique propre au médecin (INNO-19.2) : ses termes VALIDÉS passent juste après ceux du
+    # formulaire (hotwords) et rejoignent la recherche phonétique de la session.
+    perso = await practitioner_lexicon.validated_entries(session.account_id, session.practitioner_id)
+    hotwords += [e.term for e in perso if e.term.casefold() not in {h.casefold() for h in hotwords}]
+    index = deps.phonetic_index()
+    if index is not None and perso:
+        index = index.with_extra(perso)
     agent_session = await agent.open(
         persona=persona, voice=account.voice_prompt, language=langue, hotwords=hotwords
     )
@@ -139,11 +154,24 @@ async def live(
         metrics=metrics,
         speculative_trigger=config.speculative_trigger,
         barge_in=config.barge_in,
+        barge_in_rms=config.barge_in_rms_threshold,
+        barge_in_min_frames=config.barge_in_min_voiced_frames,
         backchannel=config.backchannel,
         backchannel_text=config.backchannel_text,
+        corrector=corrector,
+        events=events,
+        max_questions=config.agent_max_questions,
+        max_spellings=config.agent_max_spellings,
+        lexicon=index,
+        practitioner_lexicon=practitioner_lexicon,
+        coherence=coherence,
+        replay_max_bytes=config.replay_buffer_seconds * config.client_audio_sample_rate * 2,
+        replay_turn_bytes=config.replay_turn_seconds * config.client_audio_sample_rate * 2,
+        replay_sample_rate=config.client_audio_sample_rate,
+        question_voice_rms=config.barge_in_rms_threshold,
     )
     try:
-        await uc.execute(conn, agent_session, form, session)
+        await uc.execute(conn, agent_session, form, session, language=langue)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Erreur dialogue live %s", session_id)
         try:

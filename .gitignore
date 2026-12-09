@@ -28,3 +28,7 @@ frontend/dist/
 # Divers
 fs_test.txt
 .DS_Store
+
+# Banc d'essai : voix réelles et résultats (BENCH-13.1)
+backend/bench/data/
+backend/bench/out/

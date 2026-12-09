@@ -13,7 +13,10 @@ from app.domain.entities import (
     ApiKey,
     FormDefinition,
     LiveSession,
+    PractitionerTerm,
     UsageRecord,
+    WebhookDelivery,
+    WebhookEndpoint,
 )
 from app.infrastructure.db import mappers as m
 from app.infrastructure.db.models import (
@@ -21,7 +24,10 @@ from app.infrastructure.db.models import (
     ApiKeyORM,
     FormDefinitionORM,
     LiveSessionORM,
+    PractitionerTermORM,
     UsageRecordORM,
+    WebhookDeliveryORM,
+    WebhookEndpointORM,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -154,6 +160,9 @@ class SqlSessionRepo:
             statut=session.statut.value,
             cree_a=session.cree_a,
             expires_at=session.expires_at,
+            practitioner_id=session.practitioner_id,
+            nb_epellations=session.nb_epellations,
+            nb_corrections=session.nb_corrections,
         )
         self._s.add(orm)
         await self._s.commit()
@@ -169,8 +178,28 @@ class SqlSessionRepo:
             raise ValueError(f"Session {session.id} introuvable.")
         orm.statut = session.statut.value
         orm.expires_at = session.expires_at
+        orm.nb_epellations = session.nb_epellations
+        orm.nb_corrections = session.nb_corrections
         await self._s.commit()
         return session
+
+    async def practitioner_stats(self, account_id: int) -> list[dict]:
+        q = (
+            select(
+                LiveSessionORM.practitioner_id,
+                func.count(LiveSessionORM.id),
+                func.coalesce(func.sum(LiveSessionORM.nb_epellations), 0),
+                func.coalesce(func.sum(LiveSessionORM.nb_corrections), 0),
+            )
+            .where(LiveSessionORM.account_id == account_id)
+            .where(LiveSessionORM.practitioner_id.is_not(None))
+            .group_by(LiveSessionORM.practitioner_id)
+            .order_by(LiveSessionORM.practitioner_id)
+        )
+        return [
+            {"practitioner_id": p, "sessions": int(n), "epellations": int(e), "corrections": int(c)}
+            for p, n, e, c in (await self._s.execute(q)).all()
+        ]
 
 
 class SqlUsageRepo:
@@ -193,3 +222,135 @@ class SqlUsageRepo:
             .group_by(UsageRecordORM.endpoint)
         )
         return {endpoint: total for endpoint, total in res.all()}
+
+
+class SqlWebhookEndpointRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def _orm_for(self, account_id: int) -> WebhookEndpointORM | None:
+        res = await self._s.execute(
+            select(WebhookEndpointORM).where(WebhookEndpointORM.account_id == account_id)
+        )
+        return res.scalar_one_or_none()
+
+    async def get_for_account(self, account_id: int) -> WebhookEndpoint | None:
+        orm = await self._orm_for(account_id)
+        return m.webhook_endpoint_to_domain(orm) if orm else None
+
+    async def save(self, endpoint: WebhookEndpoint) -> WebhookEndpoint:
+        """Crée ou remplace le webhook du compte (un seul par compte)."""
+        orm = await self._orm_for(endpoint.account_id) or WebhookEndpointORM()
+        m.apply_webhook_endpoint(orm, endpoint)
+        self._s.add(orm)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_endpoint_to_domain(orm)
+
+    async def delete_for_account(self, account_id: int) -> None:
+        orm = await self._orm_for(account_id)
+        if orm is not None:
+            await self._s.delete(orm)
+            await self._s.commit()
+
+
+class SqlWebhookDeliveryRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def add(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        orm = m.apply_webhook_delivery(WebhookDeliveryORM(), delivery)
+        self._s.add(orm)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_delivery_to_domain(orm)
+
+    async def get_by_event_id(self, event_id: str) -> WebhookDelivery | None:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM).where(WebhookDeliveryORM.event_id == event_id)
+        )
+        orm = res.scalar_one_or_none()
+        return m.webhook_delivery_to_domain(orm) if orm else None
+
+    async def update(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM).where(WebhookDeliveryORM.event_id == delivery.event_id)
+        )
+        orm = res.scalar_one_or_none()
+        if orm is None:
+            raise ValueError(f"Livraison {delivery.event_id} introuvable.")
+        m.apply_webhook_delivery(orm, delivery)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_delivery_to_domain(orm)
+
+    async def list_for_account(self, account_id: int, limit: int = 50) -> list[WebhookDelivery]:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM)
+            .where(WebhookDeliveryORM.account_id == account_id)
+            .order_by(WebhookDeliveryORM.id.desc())
+            .limit(limit)
+        )
+        return [m.webhook_delivery_to_domain(o) for o in res.scalars().all()]
+
+class SqlPractitionerTermRepo:
+    """Lexique propre à chaque médecin (INNO-19.2)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def find(
+        self, account_id: int, practitioner_id: str, term_norm: str
+    ) -> PractitionerTerm | None:
+        q = select(PractitionerTermORM).where(
+            PractitionerTermORM.account_id == account_id,
+            PractitionerTermORM.practitioner_id == practitioner_id,
+            PractitionerTermORM.term_norm == term_norm,
+        )
+        orm = (await self._s.execute(q)).scalar_one_or_none()
+        return m.practitioner_term_to_domain(orm) if orm else None
+
+    async def get(self, account_id: int, term_id: int) -> PractitionerTerm | None:
+        orm = await self._s.get(PractitionerTermORM, term_id)
+        if orm is None or orm.account_id != account_id:
+            return None
+        return m.practitioner_term_to_domain(orm)
+
+    async def add(self, term: PractitionerTerm) -> PractitionerTerm:
+        from app.application.lexicon.practitioner import normalize_term
+
+        orm = PractitionerTermORM(
+            account_id=term.account_id, practitioner_id=term.practitioner_id, term=term.term,
+            term_norm=normalize_term(term.term), domain=term.domain, source=term.source.value,
+            statut=term.statut.value, occurrences=term.occurrences, cree_a=term.cree_a,
+            maj_a=term.maj_a,
+        )
+        self._s.add(orm)
+        await self._s.commit()
+        term.id = orm.id
+        return term
+
+    async def update(self, term: PractitionerTerm) -> PractitionerTerm:
+        orm = await self._s.get(PractitionerTermORM, term.id)
+        if orm is None:
+            raise ValueError(f"Terme {term.id} introuvable.")
+        orm.statut = term.statut.value
+        orm.occurrences = term.occurrences
+        orm.maj_a = term.maj_a
+        await self._s.commit()
+        return term
+
+    async def list(
+        self,
+        account_id: int,
+        practitioner_id: str | None = None,
+        statut: str | None = None,
+        limit: int = 200,
+    ) -> list[PractitionerTerm]:
+        q = select(PractitionerTermORM).where(PractitionerTermORM.account_id == account_id)
+        if practitioner_id is not None:
+            q = q.where(PractitionerTermORM.practitioner_id == practitioner_id)
+        if statut is not None:
+            q = q.where(PractitionerTermORM.statut == statut)
+        q = q.order_by(PractitionerTermORM.maj_a.desc()).limit(limit)
+        return [m.practitioner_term_to_domain(o) for o in (await self._s.execute(q)).scalars()]

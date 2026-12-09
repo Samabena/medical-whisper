@@ -1,15 +1,22 @@
 import { useMemo, useRef, useState } from "react";
 import { integrationApi } from "../api/client";
 import type { FieldDef } from "../api/types";
-import { startLive, type FormStateMap, type LiveSession } from "../live/liveClient";
+import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession } from "../live/liveClient";
+
+const ALERT_STATUT: Record<CoherenceAlert["statut"], { label: string; tone: "warning" | "success" | "neutral" }> = {
+  a_verifier: { label: "À vérifier", tone: "warning" },
+  confirmee: { label: "Confirmée", tone: "neutral" },
+  corrigee: { label: "Corrigée", tone: "success" },
+};
 import { Badge, Button, Card, CardHeader, EmptyState, Field, PageHeader } from "../components/ui";
 import { IconConsole, IconPlay, IconSkip, IconStop } from "../components/Icons";
 import { useToast } from "../components/Toast";
 
-type Status = "idle" | "connecting" | "live" | "done";
+type Status = "idle" | "connecting" | "live" | "confirming" | "done";
 
 const STATUS_LABEL: Record<Status, string> = {
-  idle: "En attente", connecting: "Connexion…", live: "En direct", done: "Terminé",
+  idle: "En attente", connecting: "Connexion…", live: "En direct",
+  confirming: "À confirmer", done: "Terminé",
 };
 
 export function LiveConsolePage() {
@@ -21,6 +28,7 @@ export function LiveConsolePage() {
   const [state, setState] = useState<FormStateMap>({});
   const [fields, setFields] = useState<FieldDef[]>([]);
   const [utterance, setUtterance] = useState("");
+  const [alerts, setAlerts] = useState<CoherenceAlert[]>([]);
   const sessionRef = useRef<LiveSession | null>(null);
   const toast = useToast();
 
@@ -39,16 +47,30 @@ export function LiveConsolePage() {
     setStatus("connecting");
     setTranscript([]);
     setState({});
+    setAlerts([]);
     try {
       const session = await integrationApi.createSession(apiKey, formId);
       setFields(session.form_schema.fields || []);
       sessionRef.current = await startLive(session.ws_url, session.token, {
         onTranscript: (who, text) => text && setTranscript((t) => [...t, { who, text }]),
         onFormState: (s) => setState(s),
+        onAwaitingConfirmation: () => {
+          setStatus("confirming");
+          toast("info", "Formulaire complet : confirmez (« oui c'est bon ») ou corrigez à la voix.");
+        },
         onFinal: (statut, form) => {
           setState(form);
           setStatus("done");
           toast(statut === "termine" ? "success" : "info", `Session terminée (${statut}).`);
+        },
+        onAlerts: (list, final) =>
+          setAlerts((prev) => {
+            if (final) return list; // statuts définitifs : confirmee / corrigee
+            const vues = new Set(prev.map((a) => a.code + a.champs.join()));
+            return [...prev, ...list.filter((a) => !vues.has(a.code + a.champs.join()))];
+          }),
+        onReplay: (_champ, available) => {
+          if (!available) toast("info", "Pas d'audio pour ce passage (saisi au clavier ou plus en mémoire).");
         },
         onError: (m) => toast("error", m),
         onClose: () => setStatus((s) => (s === "done" ? s : "idle")),
@@ -72,7 +94,7 @@ export function LiveConsolePage() {
     setStatus("done");
   };
 
-  const running = status === "live";
+  const running = status === "live" || status === "confirming";
   const required = useMemo(() => fields.filter((f) => f.required), [fields]);
   const filled = required.filter((f) => state[f.name]?.confiance === "confiant").length;
   const pct = required.length ? Math.round((filled / required.length) * 100) : 0;
@@ -169,11 +191,42 @@ export function LiveConsolePage() {
                         <div className="field-name">{f.label} {f.required && <span style={{ color: "var(--danger)" }}>*</span>}</div>
                         <div className="field-val">{v?.valeur != null && v.valeur !== "" ? String(v.valeur) : "—"}</div>
                       </div>
-                      <Badge tone={tone as any} dot>{conf}</Badge>
+                      <span className="row" style={{ gap: 6 }}>
+                        {running && v?.valeur != null && conf !== "manquant" && (
+                          <Button
+                            variant="secondary"
+                            className="btn-sm"
+                            title="Réécouter le passage d'où vient cette valeur"
+                            onClick={() => sessionRef.current?.requestReplay(f.name)}
+                          >
+                            <IconPlay size={13} /> Réécouter
+                          </Button>
+                        )}
+                        <Badge tone={tone as any} dot>{conf}</Badge>
+                      </span>
                     </div>
                   );
                 })}
               </div>
+              {alerts.length > 0 && (
+                <div className="mt-4" style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                  <div className="field-name" style={{ marginBottom: 8 }}>Alertes de cohérence</div>
+                  {alerts.map((a) => (
+                    <div className="field-item" key={a.code + a.champs.join()}>
+                      <div className="field-meta">
+                        <div className="field-val">{a.severite === "critique" ? "⚠ " : ""}{a.message}</div>
+                        <div className="subtle">
+                          {a.champs.join(", ")}
+                          {a.reference === "brouillon" && " · table de référence non encore validée"}
+                        </div>
+                      </div>
+                      <Badge tone={ALERT_STATUT[a.statut].tone} dot>
+                        {ALERT_STATUT[a.statut].label}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </Card>
         </div>
