@@ -38,9 +38,10 @@ class Settings(BaseSettings):
     whisperlive_url: str = "ws://srv-team-ia:9300"  # serveur STT en ligne de l'équipe
     whisper_model: str = "small"  # transmis dans le handshake (small dev CPU ; large-v3 GPU)
     stt_language: Literal["en", "fr", ""] = ""  # vide ⇒ langue du compte/formulaire
-    # Taux d'échantillonnage de l'audio entrant (micro). Le front capture en 24 kHz ;
-    # WhisperLive attend du 16 kHz ⇒ rééchantillonnage si besoin.
-    audio_input_rate: int = 24000
+    # Taux d'échantillonnage de l'audio entrant (micro). La console et le SDK navigateur
+    # rééchantillonnent eux-mêmes vers 16 kHz ; un autre client peut envoyer un autre taux,
+    # converti alors vers les 16 kHz attendus par WhisperLive.
+    audio_input_rate: int = 16000
     # --- Lexique STT global (hotwords : noms africains/ivoiriens + médical) ------
     # Fusionné aux hotwords dérivés du formulaire (qui restent prioritaires), borné
     # (fenêtre de prompt Whisper ~224 tokens ⇒ ~100 mots). Fichiers dans

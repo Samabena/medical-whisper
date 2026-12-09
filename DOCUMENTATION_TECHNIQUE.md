@@ -296,7 +296,7 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `STT_LEXICON_DIR` | `""` | Vide ⇒ lexique embarqué (`app/infrastructure/stt/lexicon/`) |
 | `STT_HOTWORDS_MAX_WORDS` | `100` | Cap des hotwords envoyés (fenêtre de prompt Whisper ~224 tokens) |
 | `STT_INITIAL_PROMPT` | `""` | Prompt de domaine transmis au STT (optionnel) |
-| `AUDIO_INPUT_RATE` | `24000` | Taux du micro (converti en 16 kHz côté STT) |
+| `AUDIO_INPUT_RATE` | `16000` | Taux de l'audio envoyé par le client (la console et le SDK rééchantillonnent en 16 kHz ; un autre taux est converti en 16 kHz côté STT) |
 | `TTS_BACKEND` | `stub` | `piper_http` (Docker) / `piper` (local) |
 | `PIPER_URL` | `http://piper:5000` | Serveur Piper HTTP (backend `piper_http`) |
 | `PIPER_VOICE` / `TTS_VOICE_PATH` | — | Chemin voix `.onnx` |
