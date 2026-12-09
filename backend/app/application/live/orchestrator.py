@@ -29,10 +29,26 @@ from app.application.live.connection import AudioFrame, ClientConnection, Closed
 from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
 from app.application.live.questions import (
+    PendingQuestion,
     QuestionQueue,
     dictation_over,
     is_later,
     uncertain_question,
+)
+from app.application.live.spelling import assemble_spelling
+from app.application.live.spelling_mode import (
+    SpellingState,
+    build_spell_giveup,
+    build_spell_listen,
+    build_spell_readback,
+    build_spell_request,
+    build_spell_retry,
+    format_spelled,
+    is_spellable,
+    spelling_step,
+    strip_spell_trigger,
+    target_field,
+    wants_to_spell,
 )
 from app.application.live.transcript import SessionTranscript, tag_source_turn
 from app.application.live.recap import (
@@ -57,12 +73,19 @@ from app.application.ports.speech_agent import (
     ContextAwareSession,
     SpeakDirectSession,
     SpeechEndpoint,
+    SpellingModeSession,
     SpeechError,
     SpeechSession,
     TextDrivenSession,
     Transcript,
 )
-from app.domain.entities import FieldCorrection, FormDefinition, FormState, LiveSession
+from app.domain.entities import (
+    FieldCorrection,
+    FieldValue,
+    FormDefinition,
+    FormState,
+    LiveSession,
+)
 from app.domain.value_objects import Confidence, Language, SessionStatus
 
 logger = logging.getLogger(__name__)
@@ -108,6 +131,7 @@ class RunLiveDialogue:
         max_questions: int = 0,
         question_voice_rms: float = 900.0,
         speech_hold_s: float = 0.6,
+        max_spellings: int = 0,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -134,6 +158,8 @@ class RunLiveDialogue:
         # « L'utilisateur parle » = trame voisée (RMS ≥ seuil) depuis moins de `speech_hold_s`.
         self._question_voice_rms = question_voice_rms
         self._speech_hold_s = speech_hold_s
+        # Épellations par session (LIVE-17.3) ; 0 = désactivé.
+        self._max_spellings = max_spellings
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -185,6 +211,81 @@ class RunLiveDialogue:
             recent = time.monotonic() - user_voice["last"] < self._speech_hold_s
             return bool(user_voice["partial"]) or recent
 
+        # Sous-état « épellation » (LIVE-17.3) : `st` = SpellingState en cours, `q` = question
+        # d'origine (pour « plus tard »), `n` = épellations lancées dans la session.
+        spelling: dict[str, object] = {"st": None, "q": None, "final": False, "n": 0}
+        champs = {f.name: f for f in form.fields}
+
+        def spelling_available() -> bool:
+            return self._max_spellings > 0 and int(spelling["n"]) < self._max_spellings
+
+        async def set_stt_spelling(on: bool) -> None:
+            if isinstance(agent, SpellingModeSession):
+                try:
+                    await agent.set_spelling_mode(on)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Consigne d'épellation non transmise : %s", exc)
+
+        async def enter_spelling(
+            champ: str, q: PendingQuestion | None, prompt: str | None, final: bool = False
+        ) -> None:
+            spelling["st"], spelling["q"], spelling["final"] = SpellingState(champ), q, final
+            spelling["n"] = int(spelling["n"]) + 1
+            self._metric_incr("spellings_started")
+            phase["v"] = "epellation"  # le LLM agent se tait : l'orchestrateur pilote
+            await push_context()
+            await set_stt_spelling(True)
+            await conn.send_json({"type": "spelling", "champ": champ, "etat": "debut"})
+            if prompt:
+                await say(prompt)
+
+        async def leave_spelling() -> None:
+            spelling["st"], spelling["q"] = None, None
+            phase["v"] = "collecte"
+            await set_stt_spelling(False)
+            await push_context()
+
+        async def process_spelling_turn(text: str) -> bool:
+            """Un tour en épellation ; vrai quand l'épellation est terminée."""
+            st: SpellingState = spelling["st"]  # type: ignore[assignment]
+            label = champs[st.field].label if st.field in champs else st.field
+            q = spelling["q"]
+            if q is not None and st.candidate is None and st.attempts == 0 and is_later(text, langue):
+                # « plus tard » : redemandée en fin de dictée (une seule fois).
+                questions.defer(q, final=bool(spelling["final"]))
+                self._metric_incr("questions_deferred")
+                await leave_spelling()
+                return True
+            pas = spelling_step(st, text, langue)
+            if pas.action == "readback":
+                await conn.send_json(
+                    {"type": "spelling", "champ": st.field, "etat": "relecture", "mot": pas.word}
+                )
+                await say(build_spell_readback(pas.word or "", langue))
+                return False
+            if pas.action == "retry":
+                await say(build_spell_retry(langue))
+                return False
+            avant = dict(state.values)
+            questions.discard_field(st.field)
+            if pas.action == "accept":
+                valeur = format_spelled(pas.word or "", champs.get(st.field))
+                state.values[st.field] = FieldValue(valeur, Confidence.CONFIANT, turns["n"])
+                self._metric_incr("spellings_confirmed")
+                await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+                await emit_changes(avant)
+                await conn.send_json(
+                    {"type": "spelling", "champ": st.field, "etat": "confirme", "mot": valeur}
+                )
+                await leave_spelling()
+                return True
+            # Deux essais refusés : le champ reste incertain.
+            self._metric_incr("spellings_abandoned")
+            await conn.send_json({"type": "spelling", "champ": st.field, "etat": "abandon"})
+            await leave_spelling()
+            await say(build_spell_giveup(label, langue))
+            return True
+
         async def maybe_ask() -> bool:
             """Pose UNE question à la pause : jamais pendant que l'utilisateur parle."""
             if not questions.enabled or done.is_set() or fallback["on"]:
@@ -196,6 +297,15 @@ class RunLiveDialogue:
                 q, final = questions.pop_deferred(), True  # fin de dictée : questions reportées
             if q is None:
                 return False
+            if q.kind == "epellation" and q.field:
+                if spelling_available() or final:
+                    await conn.send_json(
+                        {"type": "agent_question", "champ": q.field, "kind": q.kind, "text": q.text}
+                    )
+                    self._metric_incr("agent_questions")
+                    await enter_spelling(q.field, q, q.text, final)
+                    return True
+                q = uncertain_question(form, q.field, langue)  # plafond atteint : question simple
             asking["q"], asking["final"] = q, final
             self._metric_incr("agent_questions")
             await conn.send_json(
@@ -212,7 +322,15 @@ class RunLiveDialogue:
                 if fv.confiance is Confidence.CONFIANT:
                     questions.discard_field(nom)
                 elif fv.confiance is Confidence.INCERTAIN and avant.get(nom) != fv:
-                    questions.add(uncertain_question(form, nom, langue))
+                    f = champs.get(nom)
+                    if self._max_spellings > 0 and f is not None and is_spellable(f):
+                        # Nom, médicament, diagnostic incertain : on fait épeler (LIVE-17.3).
+                        questions.add(PendingQuestion(
+                            key=f"epeler:{nom}", text=build_spell_request(f.label, langue),
+                            field=nom, kind="epellation",
+                        ))
+                    else:
+                        questions.add(uncertain_question(form, nom, langue))
 
         async def publish_finished(statut: str) -> None:
             """session.completed / session.incomplete vers la plateforme (INT-16.4)."""
@@ -363,18 +481,44 @@ class RunLiveDialogue:
                     await finaliser("termine")
                     done.set()
                 return
+            if phase["v"] == "epellation":
+                if not count_turn:
+                    return  # les lettres ne passent pas par l'extracteur
+                turns["n"] += 1
+                self._metric_incr("user_turns")
+                transcript.add(turns["n"], "user", text)
+                if await process_spelling_turn(text):
+                    await advance()
+                elif turns["n"] >= self._max_turns:
+                    await leave_spelling()
+                    await finaliser("incomplet")
+                    done.set()
+                return
             reporte = False
+            question_champ: str | None = None
             if count_turn:
                 turns["n"] += 1
                 self._metric_incr("user_turns")
                 transcript.add(turns["n"], "user", text)
                 if asking["q"] is not None:  # réponse à la question posée à la pause
                     q, final = asking["q"], bool(asking["final"])
+                    question_champ = q.field
                     asking["q"] = None
                     if is_later(text, langue):
                         questions.defer(q, final=final)
                         self._metric_incr("questions_deferred")
                         reporte = True  # « plus tard » : rien à extraire
+                if not reporte and spelling_available() and wants_to_spell(text, langue):
+                    champ = target_field(form, state, text, question_champ)
+                    if champ is not None:  # « je vais épeler… » : sous-état épellation
+                        reste = strip_spell_trigger(text, langue)
+                        lettres = assemble_spelling(reste, langue)
+                        await enter_spelling(champ, None, None)
+                        if lettres.ok and len(lettres.letters) > 1:
+                            await process_spelling_turn(reste)  # lettres dites dans la foulée
+                        else:
+                            await say(build_spell_listen(langue))
+                        return
             if not reporte:
                 debut = time.perf_counter()
                 avant = dict(state.values)
@@ -388,15 +532,22 @@ class RunLiveDialogue:
                 )
                 if count_turn:
                     queue_questions(avant)
+            if not count_turn:
+                await push_context()  # passe spéculative : jamais de changement de phase
+                return
+            await advance()
+
+        async def advance() -> None:
+            """Après un tour : questions de fin de dictée, puis correction + récap, ou plafond."""
             fin_de_dictee = (is_complete(form, state) and questions.has_ready()) or (
                 questions.has_deferred() and dictation_over(form, state, questions)
             )
-            if count_turn and fin_de_dictee and turns["n"] < self._max_turns:
+            if fin_de_dictee and turns["n"] < self._max_turns:
                 # Fin de dictée : les questions en attente passent avant la correction.
                 await push_context()
                 await maybe_ask()
                 return
-            if is_complete(form, state) and count_turn:
+            if is_complete(form, state):
                 # Tous les champs requis sont confiants : on ne clôt PLUS — relecture finale
                 # (correction), puis récapitulatif validé vocalement par l'utilisateur.
                 retenues = await run_correction()
@@ -414,13 +565,12 @@ class RunLiveDialogue:
                     }
                 )
                 await say(recap)
-            elif count_turn and turns["n"] >= self._max_turns:
+            elif turns["n"] >= self._max_turns:
                 await finaliser("incomplet")
                 done.set()
             else:
                 await push_context()
-                if count_turn:
-                    await maybe_ask()
+                await maybe_ask()
 
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
@@ -503,14 +653,19 @@ class RunLiveDialogue:
                         await conn.send_json(
                             {"type": "transcript", "speaker": "user", "text": texte, "final": True}
                         )
+                        phase_avant = phase["v"]
                         await process_user(texte)
                         if done.is_set():
                             return
                         # Agent conversationnel texte (dev) : il répond à la réplique tapée.
                         # Sa réponse arrive de façon asynchrone via la boucle `from_agent`.
-                        # En phase récap, le dialogue est piloté par l'orchestrateur
-                        # (récap/corrections/validation) : pas d'auto-réponse LLM.
-                        if phase["v"] == "collecte" and isinstance(agent, TextDrivenSession):
+                        # Hors collecte (récap, épellation — y compris le tour qui y entre ou
+                        # en sort), l'orchestrateur pilote le dialogue : pas d'auto-réponse LLM.
+                        if (
+                            phase_avant == "collecte"
+                            and phase["v"] == "collecte"
+                            and isinstance(agent, TextDrivenSession)
+                        ):
                             await agent.send_user_text(texte)
                     elif type_ == "stop":
                         done.set()

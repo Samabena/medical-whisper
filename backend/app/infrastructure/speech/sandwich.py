@@ -154,6 +154,12 @@ class SandwichSpeechSession:
         if setter is not None:
             setter(context)
 
+    async def set_spelling_mode(self, on: bool) -> None:
+        """Épellation (LIVE-17.3) : relaie la consigne « lettres seulement » au STT s'il la gère."""
+        setter = getattr(self.stt, "set_spelling_mode", None)
+        if setter is not None:
+            await setter(on)
+
     async def say(self, text: str) -> None:
         """Prononce un texte imposé (récapitulatif…) : transcript + TTS, hors LLM.
 

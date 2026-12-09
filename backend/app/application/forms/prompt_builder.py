@@ -187,6 +187,26 @@ def build_transcription_prompt(form: FormDefinition, terms: list[str] | None = N
     return consigne
 
 
+def build_spelling_transcription_prompt(language: Language) -> str:
+    """Consigne « lettres seulement » pendant une épellation (LIVE-17.3).
+
+    Le texte rendu est ensuite assemblé par `application/live/spelling.py` (déterministe) :
+    le modèle ne doit surtout pas deviner le mot.
+    """
+    if language is Language.FR:
+        return (
+            "La personne épelle un mot lettre par lettre. Transcris uniquement ce qui est dit, "
+            "lettre par lettre, séparé par des virgules, avec les indications telles quelles "
+            "(« deux L », « accent aigu », « tiret », « apostrophe », « comme Anatole »). "
+            "Ne reconstitue jamais le mot et n'ajoute rien."
+        )
+    return (
+        "The person is spelling a word letter by letter. Transcribe only what is said, letter by "
+        "letter, separated by commas, keeping cues as spoken (\"double L\", \"dash\", "
+        "\"apostrophe\", \"as in\"). Never reconstruct the word and add nothing."
+    )
+
+
 def build_persona(form: FormDefinition) -> str:
     """Instructions de persona vocale (FORM-4.2), dérivées de la MÊME FormDefinition (DRY).
 

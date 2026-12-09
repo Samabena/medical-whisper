@@ -153,6 +153,19 @@ class SpeakDirectSession(Protocol):
 
 
 @runtime_checkable
+class SpellingModeSession(Protocol):
+    """Session dont le STT peut passer en consigne « lettres seulement » (LIVE-17.3).
+
+    Pendant une épellation, la transcription doit rendre des lettres (« K, O, deux S ») et non
+    des mots devinés. Avec Qwen3-Omni (EPIC 14) la consigne change ; avec Whisper on règle
+    l'équivalent (seuil de fin de parole plus long). Capacité optionnelle (isinstance).
+    """
+
+    async def set_spelling_mode(self, on: bool) -> None:
+        ...
+
+
+@runtime_checkable
 class SpeechAgentPort(Protocol):
     """Fabrique de sessions de dialogue, conditionnée par la persona/voix/langue.
 
