@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from app.domain.value_objects import LexiconEntry
+
 logger = logging.getLogger(__name__)
 
 _ICI = Path(__file__).resolve().parent
@@ -34,27 +36,76 @@ _CATEGORIES: tuple[tuple[str, float], ...] = (
 )
 
 
+# Fichiers du lexique structuré (LEX-18.1) : tous portent `# @domaine`, `# @type`, `# @source`.
+_FICHIERS: tuple[str, ...] = (
+    "prenoms", "noms_famille", "medicaments", "pathologies", "cim10", "actes", "abreviations",
+)
+
+
 @dataclass(frozen=True)
 class Lexicon:
-    """Lexique chargé, par catégorie (tuples immuables, ordre = priorité)."""
+    """Lexique chargé.
+
+    - catégories (tuples de termes, ordre = priorité) : hotwords Whisper (`merge_hotwords`) ;
+    - `entries` : toutes les entrées structurées (domaine, type, source, code, sens), pour la
+      consigne Omni bornée en tokens et la recherche phonétique (EPIC 18).
+    """
 
     prenoms: tuple[str, ...] = ()
     noms_famille: tuple[str, ...] = ()
     pathologies: tuple[str, ...] = ()
     medicaments: tuple[str, ...] = ()
+    entries: tuple[LexiconEntry, ...] = ()
+
+    def by_domain(self, domain: str) -> tuple[LexiconEntry, ...]:
+        return tuple(e for e in self.entries if e.domain == domain)
 
 
-def _lire(path: Path) -> tuple[str, ...]:
-    """Lit un fichier lexique : un terme par ligne, `#` = commentaire, ordre préservé."""
+_ATTRIBUTS = {"type": "type", "code": "code", "sens": "expansion", "dci": "expansion"}
+
+
+def parse_lexicon_file(text: str, fallback_domain: str = "") -> list[LexiconEntry]:
+    """Une ligne = `terme [| attribut=valeur]…` ; directives `# @domaine|@type|@source: …`.
+
+    Médicaments : un terme à majuscule initiale sans type explicite est un nom commercial.
+    """
+    meta = {"domaine": fallback_domain, "type": "", "source": ""}
+    entrees: list[LexiconEntry] = []
+    for ligne in text.splitlines():
+        brut = ligne.strip()
+        if not brut:
+            continue
+        if brut.startswith("#"):
+            directive = brut.lstrip("# ").split(":", 1)
+            if len(directive) == 2 and directive[0].startswith("@"):
+                cle = directive[0][1:].strip().lower()
+                if cle in meta:
+                    meta[cle] = directive[1].strip()
+            continue
+        morceaux = [m.strip() for m in brut.split("|")]
+        champs = {"type": meta["type"], "code": "", "expansion": ""}
+        explicite = False
+        for attr in morceaux[1:]:
+            nom, _, valeur = attr.partition("=")
+            cle = _ATTRIBUTS.get(nom.strip().lower())
+            if cle:
+                champs[cle] = valeur.strip()
+                explicite = explicite or cle == "type"
+        terme = morceaux[0]
+        if meta["domaine"] == "medicaments" and not explicite and terme[:1].isupper():
+            champs["type"] = "commercial"
+        entrees.append(LexiconEntry(
+            term=terme, domain=meta["domaine"], source=meta["source"], **champs
+        ))
+    return entrees
+
+
+def _lire(path: Path, fallback_domain: str = "") -> list[LexiconEntry]:
+    """Lit un fichier lexique ; absent ⇒ liste vide (warning, jamais bloquant)."""
     if not path.exists():
         logger.warning("Lexique STT absent : %s (catégorie ignorée)", path)
-        return ()
-    termes: list[str] = []
-    for ligne in path.read_text(encoding="utf-8").splitlines():
-        terme = ligne.strip()
-        if terme and not terme.startswith("#"):
-            termes.append(terme)
-    return tuple(termes)
+        return []
+    return parse_lexicon_file(path.read_text(encoding="utf-8"), fallback_domain)
 
 
 @lru_cache
@@ -64,8 +115,11 @@ def load_lexicon(directory: str = "") -> Lexicon:
     Un fichier manquant donne une catégorie vide (warning) — jamais bloquant.
     """
     base = Path(directory) if directory else _ICI
-    return Lexicon(**{nom: _lire(base / f"{nom}.txt") for nom, _ in _CATEGORIES})
-
+    par_fichier = {nom: _lire(base / f"{nom}.txt", nom) for nom in _FICHIERS}
+    return Lexicon(
+        **{nom: tuple(e.term for e in par_fichier[nom]) for nom, _ in _CATEGORIES},
+        entries=tuple(e for nom in _FICHIERS for e in par_fichier[nom]),
+    )
 
 def merge_hotwords(
     form_hotwords: list[str], lexicon: Lexicon, max_words: int

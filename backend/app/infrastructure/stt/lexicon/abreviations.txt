@@ -1,0 +1,24 @@
+# Abréviations médicales usuelles dictées en consultation.
+# Syntaxe : abréviation | sens=…
+# @domaine: abreviations
+# @type: abreviation
+# @source: usage clinique francophone courant
+HTA | sens=hypertension artérielle
+TA | sens=tension artérielle
+FC | sens=fréquence cardiaque
+FR | sens=fréquence respiratoire
+SpO2 | sens=saturation en oxygène
+IMC | sens=indice de masse corporelle
+NFS | sens=numération formule sanguine
+CRP | sens=protéine C réactive
+ECBU | sens=examen cytobactériologique des urines
+TDR | sens=test de diagnostic rapide
+GE | sens=goutte épaisse
+ECG | sens=électrocardiogramme
+ATCD | sens=antécédents
+RAS | sens=rien à signaler
+VIH | sens=virus de l'immunodéficience humaine
+IM | sens=intramusculaire
+IV | sens=intraveineuse
+SC | sens=sous-cutanée
+cp | sens=comprimé

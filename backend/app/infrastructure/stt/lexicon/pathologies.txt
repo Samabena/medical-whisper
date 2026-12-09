@@ -1,4 +1,7 @@
 # Pathologies, maladies et signes cliniques fréquents en Afrique de l'Ouest
+# @domaine: pathologies
+# @type: pathologie
+# @source: profil épidémiologique OMS Côte d'Ivoire
 # (ordre = fréquence en consultation, profil épidémiologique OMS Côte d'Ivoire).
 paludisme
 palu

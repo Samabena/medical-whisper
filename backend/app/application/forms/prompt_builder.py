@@ -6,8 +6,12 @@ les instructions d'extraction. La persona vocale (EPIC 4.2) réutilisera ces des
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from typing import Sequence
+
 from app.domain.entities import FormDefinition, FormField
-from app.domain.value_objects import FieldType, Language
+from app.domain.value_objects import FieldType, Language, LexiconEntry
 
 # FieldType → type de base JSON (tous les champs sont nullable : le LLM met null si absent).
 _TYPE_JSON: dict[FieldType, str] = {
@@ -159,15 +163,100 @@ def build_correction_prompt(form: FormDefinition) -> str:
     )
 
 
-def build_transcription_prompt(form: FormDefinition, terms: list[str] | None = None) -> str:
+# --- Lexique dans la consigne (LEX-18.1) ------------------------------------------------
+DEFAULT_TERMS_BUDGET_TOKENS = 600
+
+# Domaines du lexique utiles à un champ, d'après son nom, son label et sa description.
+_DOMAINES_PAR_MOT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"\b(nom|prenom|patronyme|name)", ("noms",)),
+    (r"\b(medicament|traitement|molecule|prescription|ordonnance|posologie|drug|medication)",
+     ("medicaments", "abreviations")),
+    (r"\b(diagnostic|pathologie|maladie|antecedent|affection|diagnosis|motif)",
+     ("cim10", "pathologies", "abreviations")),
+    (r"\b(examen|acte|bilan|analyse|imagerie|biologie|exam|test)", ("actes", "abreviations")),
+    (r"\b(constante|tension|observation|note|clinique|synthese|compte)", ("abreviations",)),
+)
+
+
+def estimate_tokens(text: str) -> int:
+    """Estimation prudente du nombre de tokens (≈ 3 caractères par token en français)."""
+    return -(-len(text) // 3)
+
+
+def relevant_domains(form: FormDefinition) -> list[str]:
+    """Domaines du lexique concernés par les champs du formulaire, par ordre d'apparition."""
+    domaines: list[str] = []
+    for f in form.fields:
+        texte = unicodedata.normalize("NFD", f"{f.name} {f.label} {f.description}".lower())
+        texte = "".join(c for c in texte if unicodedata.category(c) != "Mn").replace("_", " ")
+        for motif, doms in _DOMAINES_PAR_MOT:
+            if re.search(motif, texte):
+                domaines.extend(d for d in doms if d not in domaines)
+    return domaines
+
+
+def select_lexicon_terms(
+    form: FormDefinition,
+    entries: Sequence[LexiconEntry],
+    budget_tokens: int = DEFAULT_TERMS_BUDGET_TOKENS,
+) -> list[str]:
+    """Termes à injecter dans la consigne, bornés à `budget_tokens`.
+
+    Vocabulaire du formulaire d'abord, puis seulement les domaines du lexique que ses champs
+    concernent, à tour de rôle (tête de fichier = plus fréquent). Le reste du lexique, quelle
+    que soit sa taille, n'entre jamais dans la consigne.
+    """
+    choisis: list[str] = []
+    vus: set[str] = set()
+    cout = 0
+
+    def ajouter(terme: str) -> bool:
+        nonlocal cout
+        cle = terme.strip().casefold()
+        if not cle or cle in vus:
+            return True
+        prix = estimate_tokens(terme + ", ")
+        if cout + prix > budget_tokens:
+            return False
+        vus.add(cle)
+        choisis.append(terme.strip())
+        cout += prix
+        return True
+
+    for terme in build_hotwords(form):
+        if not ajouter(terme):
+            return choisis
+    files = [[e.term for e in entries if e.domain == d] for d in relevant_domains(form)]
+    rang = 0
+    while any(rang < len(f) for f in files):
+        for f in files:
+            if rang < len(f) and not ajouter(f[rang]):
+                return choisis
+        rang += 1
+    return choisis
+
+
+def build_transcription_prompt(
+    form: FormDefinition,
+    terms: list[str] | None = None,
+    *,
+    entries: Sequence[LexiconEntry] | None = None,
+    budget_tokens: int | None = None,
+) -> str:
     """Consigne de transcription pour un modèle qui ÉCOUTE l'audio (Qwen3-Omni, EPIC 13/14).
 
-    Omni n'a pas de mécanisme de hotwords comme Whisper : le lexique (termes du formulaire
-    puis lexique global, déjà fusionnés et bornés par l'appelant) devient une ligne de la
-    consigne. Le modèle doit rendre UNIQUEMENT le texte entendu, sans commentaire.
+    Omni n'a pas de mécanisme de hotwords comme Whisper : le lexique devient une ligne de la
+    consigne. Avec `entries` (lexique structuré), seuls les termes du formulaire en cours et
+    des domaines qu'il concerne sont retenus, et la consigne entière tient dans
+    `budget_tokens` (LEX-18.1). Le modèle doit rendre UNIQUEMENT le texte entendu.
     """
     langue = _langue(form)
-    termes = terms if terms is not None else build_hotwords(form)
+    if entries is not None:
+        budget = budget_tokens or (DEFAULT_TERMS_BUDGET_TOKENS + 150)
+        socle = estimate_tokens(build_transcription_prompt(form, []) + " … : .")
+        termes = select_lexicon_terms(form, entries, max(0, budget - socle - 30))
+    else:
+        termes = terms if terms is not None else build_hotwords(form)
     liste = ", ".join(t for t in termes if t.strip())
     if langue is Language.FR:
         consigne = (

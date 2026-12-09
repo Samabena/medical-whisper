@@ -1,4 +1,7 @@
 # Prénoms ivoiriens et ouest-africains (ordre = fréquence/utilité décroissante).
+# @domaine: noms
+# @type: prenom
+# @source: listes de prénoms akan/baoulé, mandé/dioula, sénoufo, krou (recherche web 2026)
 # Sources : listes de prénoms akan/baoulé (jours de naissance), mandé/dioula,
 # sénoufo, krou + recherche web 2026. Pas de prénoms français courants
 # (déjà bien reconnus par Whisper). Un terme par ligne, # = commentaire.

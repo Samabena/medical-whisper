@@ -1,4 +1,7 @@
 # Noms de famille ivoiriens et ouest-africains (ordre = fréquence décroissante,
+# @domaine: noms
+# @type: nom_famille
+# @source: patronymes fréquents en Côte d'Ivoire (sources web 2026)
 # tête ≈ top 100 des patronymes réels en Côte d'Ivoire, sources web 2026).
 Koné
 Ouattara

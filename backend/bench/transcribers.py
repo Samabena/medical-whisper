@@ -77,14 +77,24 @@ class UtteranceTranscriber:
     """Transcription d'un bloc (Omni) : consigne du produit + lexique fusionné."""
 
     def __init__(
-        self, transcriber: UtteranceTranscriberPort, form: FormDefinition, *, name: str = "omni"
+        self,
+        transcriber: UtteranceTranscriberPort,
+        form: FormDefinition,
+        *,
+        name: str = "omni",
+        entries=None,
     ) -> None:
         self.name = name
         self._t = transcriber
         self._form = form
+        # Lexique structuré (LEX-18.1) : seuls les domaines du formulaire, bornés en tokens.
+        self._entries = entries
 
     async def transcribe(self, pcm16k: bytes, hotwords: list[str]) -> tuple[str, float]:
-        prompt = build_transcription_prompt(self._form, hotwords)
+        if self._entries is not None:
+            prompt = build_transcription_prompt(self._form, entries=self._entries)
+        else:
+            prompt = build_transcription_prompt(self._form, hotwords)
         debut = time.perf_counter()
         texte = await self._t.transcribe(pcm16k, prompt=prompt)
         return texte, (time.perf_counter() - debut) * 1000

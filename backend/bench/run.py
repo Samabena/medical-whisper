@@ -62,7 +62,12 @@ def build_transcriber(kind: str, form: FormDefinition, settings: Settings,
     if kind == "omni":
         from app.infrastructure.stt.omni_transcriber import OmniTranscriber
 
-        return UtteranceTranscriber(OmniTranscriber(client), form)
+        from app.infrastructure.stt.lexicon import load_lexicon
+
+        entries = (
+            load_lexicon(settings.stt_lexicon_dir).entries if settings.stt_lexicon_enabled else None
+        )
+        return UtteranceTranscriber(OmniTranscriber(client), form, entries=entries)
     from app.infrastructure.stt.whisperlive import WhisperLiveStream
 
     stream = WhisperLiveStream(

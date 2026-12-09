@@ -1,4 +1,7 @@
 # Médicaments courants en Côte d'Ivoire (DCI + marques usuelles),
+# @domaine: medicaments
+# @type: dci
+# @source: liste nationale des médicaments essentiels / OMS (majuscule initiale = nom commercial)
 # base : liste nationale des médicaments essentiels / OMS. Ordre = fréquence.
 paracétamol
 artéméther-luméfantrine

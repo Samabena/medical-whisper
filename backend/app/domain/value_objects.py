@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 
 
@@ -73,3 +74,26 @@ class DeliveryStatus(str, Enum):
 # Événements webhook (EPIC 16). `form.updated` n'existe qu'en mode COMPLET.
 WEBHOOK_EVENTS = ("form.updated", "session.completed", "session.incomplete", "webhook.test")
 WEBHOOK_EVENTS_CONFIGURABLES = ("form.updated", "session.completed", "session.incomplete")
+
+
+# --- Lexique structuré (LEX-18.1) ----------------------------------------------------
+LEXICON_DOMAINS = ("noms", "medicaments", "pathologies", "cim10", "actes", "abreviations")
+
+
+@dataclass(frozen=True)
+class LexiconEntry:
+    """Un terme du lexique avec son domaine, son type et sa source (traçabilité).
+
+    - `domain` : noms, medicaments, pathologies, cim10, actes, abreviations ;
+    - `type`   : prenom / nom_famille, dci / commercial, diagnostic, acte, abreviation… ;
+    - `code`   : code CIM-10 d'un diagnostic ; `expansion` : sens d'une abréviation,
+      ou DCI d'un nom commercial.
+    Aucune donnée de patient : uniquement du vocabulaire de référence.
+    """
+
+    term: str
+    domain: str
+    type: str = ""
+    source: str = ""
+    code: str = ""
+    expansion: str = ""

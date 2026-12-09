@@ -1,0 +1,24 @@
+# Actes et examens courants (consultation, laboratoire, imagerie).
+# @domaine: actes
+# @type: acte
+# @source: pratique clinique courante (liste de travail, à valider par l'équipe médicale)
+goutte épaisse
+TDR paludisme | type=examen
+numération formule sanguine | type=examen
+glycémie capillaire | type=examen
+glycémie à jeun | type=examen
+créatininémie | type=examen
+ionogramme sanguin | type=examen
+examen cytobactériologique des urines | type=examen
+sérologie VIH | type=examen
+test de grossesse | type=examen
+électrocardiogramme | type=examen
+radiographie thoracique | type=imagerie
+échographie abdominale | type=imagerie
+échographie obstétricale | type=imagerie
+injection intramusculaire
+perfusion
+pansement
+suture
+vaccination
+frottis cervico-vaginal | type=examen
