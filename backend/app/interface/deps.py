@@ -33,6 +33,7 @@ from app.application.ports.repositories import (
     WebhookDeliveryRepo,
     WebhookEndpointRepo,
 )
+from app.application.coherence.checker import CoherenceChecker
 from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.security import KeyHasher, SecretCipher
@@ -58,7 +59,11 @@ from app.infrastructure.db.repositories import (
 )
 from app.application.forms.extractor import FormExtractor
 from app.infrastructure.cache.memory_rate_limiter import InMemoryRateLimiter
-from app.infrastructure.extraction.factory import build_corrector, build_flat_extractor
+from app.infrastructure.extraction.factory import (
+    build_coherence_checker,
+    build_corrector,
+    build_flat_extractor,
+)
 from app.infrastructure.live.replay_guard import InMemoryReplayGuard
 from app.infrastructure.observability.metrics import InMemoryMetrics
 from app.infrastructure.security.admin_tokens import JwtAdminTokenService
@@ -159,6 +164,12 @@ def webhook_sender() -> WebhookSenderPort:
 def corrector() -> FormCorrectorPort | None:
     """Correcteur final avant le récap (EPIC 15) ; None si CORRECTOR_BACKEND=none."""
     return build_corrector(get_settings())
+
+
+@lru_cache
+def coherence_checker() -> CoherenceChecker | None:
+    """Alertes de cohérence au récap (INNO-19.3) ; None si COHERENCE_ALERTS=false."""
+    return build_coherence_checker(get_settings())
 
 
 @lru_cache

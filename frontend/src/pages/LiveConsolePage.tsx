@@ -1,7 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { integrationApi } from "../api/client";
 import type { FieldDef } from "../api/types";
-import { startLive, type FormStateMap, type LiveSession } from "../live/liveClient";
+import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession } from "../live/liveClient";
+
+const ALERT_STATUT: Record<CoherenceAlert["statut"], { label: string; tone: "warning" | "success" | "neutral" }> = {
+  a_verifier: { label: "À vérifier", tone: "warning" },
+  confirmee: { label: "Confirmée", tone: "neutral" },
+  corrigee: { label: "Corrigée", tone: "success" },
+};
 import { Badge, Button, Card, CardHeader, EmptyState, Field, PageHeader } from "../components/ui";
 import { IconConsole, IconPlay, IconSkip, IconStop } from "../components/Icons";
 import { useToast } from "../components/Toast";
@@ -22,6 +28,7 @@ export function LiveConsolePage() {
   const [state, setState] = useState<FormStateMap>({});
   const [fields, setFields] = useState<FieldDef[]>([]);
   const [utterance, setUtterance] = useState("");
+  const [alerts, setAlerts] = useState<CoherenceAlert[]>([]);
   const sessionRef = useRef<LiveSession | null>(null);
   const toast = useToast();
 
@@ -40,6 +47,7 @@ export function LiveConsolePage() {
     setStatus("connecting");
     setTranscript([]);
     setState({});
+    setAlerts([]);
     try {
       const session = await integrationApi.createSession(apiKey, formId);
       setFields(session.form_schema.fields || []);
@@ -55,6 +63,12 @@ export function LiveConsolePage() {
           setStatus("done");
           toast(statut === "termine" ? "success" : "info", `Session terminée (${statut}).`);
         },
+        onAlerts: (list, final) =>
+          setAlerts((prev) => {
+            if (final) return list; // statuts définitifs : confirmee / corrigee
+            const vues = new Set(prev.map((a) => a.code + a.champs.join()));
+            return [...prev, ...list.filter((a) => !vues.has(a.code + a.champs.join()))];
+          }),
         onReplay: (_champ, available) => {
           if (!available) toast("info", "Pas d'audio pour ce passage (saisi au clavier ou plus en mémoire).");
         },
@@ -194,6 +208,25 @@ export function LiveConsolePage() {
                   );
                 })}
               </div>
+              {alerts.length > 0 && (
+                <div className="mt-4" style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                  <div className="field-name" style={{ marginBottom: 8 }}>Alertes de cohérence</div>
+                  {alerts.map((a) => (
+                    <div className="field-item" key={a.code + a.champs.join()}>
+                      <div className="field-meta">
+                        <div className="field-val">{a.severite === "critique" ? "⚠ " : ""}{a.message}</div>
+                        <div className="subtle">
+                          {a.champs.join(", ")}
+                          {a.reference === "brouillon" && " · table de référence non encore validée"}
+                        </div>
+                      </div>
+                      <Badge tone={ALERT_STATUT[a.statut].tone} dot>
+                        {ALERT_STATUT[a.statut].label}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </Card>
         </div>

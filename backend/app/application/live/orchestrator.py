@@ -31,6 +31,8 @@ from app.application.live.connection import AudioFrame, ClientConnection, Closed
 from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
 from app.application.forms.prompt_builder import field_domains
+from app.application.coherence.checker import CoherenceChecker
+from app.application.coherence.rules import CoherenceAlert, build_alerts_notice, reconcile
 from app.application.lexicon.phonetic import PhoneticIndex, build_proposal
 from app.application.lexicon.practitioner import (
     IdentityTermRefused,
@@ -149,6 +151,7 @@ class RunLiveDialogue:
         replay_turn_bytes: int = 0,
         replay_sample_rate: int = 16_000,
         practitioner_lexicon: PractitionerLexicon | None = None,
+        coherence: CoherenceChecker | None = None,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -185,6 +188,8 @@ class RunLiveDialogue:
         self._replay_sample_rate = replay_sample_rate  # taux du micro (PCM16 mono du navigateur)
         # Lexique propre au médecin (INNO-19.2) : épellations et corrections y sont proposées.
         self._practitioner_lexicon = practitioner_lexicon
+        # Alertes de cohérence (INNO-19.3) : annoncées au récap, jamais appliquées.
+        self._coherence = coherence
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -445,6 +450,26 @@ class RunLiveDialogue:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Webhook form.updated non publié : %s", exc)
 
+        annoncees: list[CoherenceAlert] = []  # alertes dites au récapitulatif
+
+        async def check_alerts() -> list[CoherenceAlert]:
+            if self._coherence is None:
+                return []
+            try:
+                return await self._coherence.check(form, state)
+            except Exception as exc:  # noqa: BLE001 — une alerte ne bloque jamais le récap
+                logger.warning("Vérification de cohérence impossible : %s", type(exc).__name__)
+                return []
+
+        async def new_alerts() -> list[CoherenceAlert]:
+            """Alertes pas encore annoncées ; elles rejoignent la liste des annoncées."""
+            connues = {a.key for a in annoncees}
+            nouvelles = [a for a in await check_alerts() if a.key not in connues]
+            annoncees.extend(nouvelles)
+            if nouvelles:
+                self._metric_incr("coherence_alerts", len(nouvelles))
+            return nouvelles
+
         async def finaliser(statut: str) -> None:
             """Sauvegarde + `final` (idempotent : une seule finalisation par session)."""
             if flags["finalized"]:
@@ -454,7 +479,8 @@ class RunLiveDialogue:
             self._metric_incr(
                 "sessions_completed" if statut == "termine" else "sessions_incomplete"
             )
-            await self._finaliser(conn, state, session, statut, corrections)
+            alertes = reconcile(annoncees, await check_alerts()) if self._coherence else []
+            await self._finaliser(conn, state, session, statut, corrections, alertes)
             audio.clear()  # le formulaire est validé : plus rien à réécouter
             await publish_finished(statut)
 
@@ -496,7 +522,13 @@ class RunLiveDialogue:
                 await emit_changes(avant)
                 recap_n["n"] += 1
                 await push_context()
-                await say(build_correction_ack(changed, form, langue))
+                ack = build_correction_ack(changed, form, langue)
+                nouvelles = await new_alerts()  # la correction peut en faire apparaître
+                if nouvelles:
+                    await conn.send_json({"type": "coherence_alerts",
+                                          "alerts": [a.to_dict() for a in nouvelles]})
+                    ack = f"{ack} {build_alerts_notice(nouvelles, langue)}"
+                await say(ack)
                 return
             intent = detect_intent(text, langue)
             if intent == "confirme":
@@ -676,14 +708,17 @@ class RunLiveDialogue:
                 phase["v"] = "recap"
                 self._metric_incr("recaps_started")
                 await push_context()
+                alertes = await new_alerts()
                 recap = build_recap(
-                    form, state, langue, variant=recap_n["n"], corrections=retenues
+                    form, state, langue, variant=recap_n["n"], corrections=retenues,
+                    alerts_notice=build_alerts_notice(alertes, langue),
                 )
                 await conn.send_json(
                     {
                         "type": "awaiting_confirmation",
                         "recap": recap,
                         "corrections": corrections_to_dicts(retenues),
+                        "alerts": [a.to_dict() for a in alertes],
                     }
                 )
                 await say(recap)
@@ -898,14 +933,18 @@ class RunLiveDialogue:
         session: LiveSession,
         statut: str,
         corrections: list[FieldCorrection] | None = None,
+        alerts: list[CoherenceAlert] | None = None,
     ) -> None:
         payload = form_state_to_dict(state)
         liste = corrections_to_dicts(corrections or [])
+        alertes = [a.to_dict() for a in alerts or []]
         await self._results.save(
-            session.id, {"statut": statut, "formulaire": payload, "corrections": liste}
+            session.id,
+            {"statut": statut, "formulaire": payload, "corrections": liste, "alerts": alertes},
         )
         await conn.send_json(
-            {"type": "final", "statut": statut, "form": payload, "corrections": liste}
+            {"type": "final", "statut": statut, "form": payload, "corrections": liste,
+             "alerts": alertes}
         )
 
     async def _cloturer(self, conn, agent, session: LiveSession, completed: bool) -> None:

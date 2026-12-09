@@ -21,6 +21,7 @@ from app.application.ports.replay import ReplayGuard
 from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import SpeechAgentPort
+from app.application.coherence.checker import CoherenceChecker
 from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
@@ -88,6 +89,7 @@ async def live(
     results: SessionResultStore = Depends(deps.result_store),
     extractor: FormExtractorPort = Depends(deps.extractor),
     corrector: FormCorrectorPort | None = Depends(deps.corrector),
+    coherence: CoherenceChecker | None = Depends(deps.coherence_checker),
     events: SessionEventsPort | None = Depends(deps.session_events),
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
@@ -162,6 +164,7 @@ async def live(
         max_spellings=config.agent_max_spellings,
         lexicon=index,
         practitioner_lexicon=practitioner_lexicon,
+        coherence=coherence,
         replay_max_bytes=config.replay_buffer_seconds * config.client_audio_sample_rate * 2,
         replay_turn_bytes=config.replay_turn_seconds * config.client_audio_sample_rate * 2,
         replay_sample_rate=config.client_audio_sample_rate,

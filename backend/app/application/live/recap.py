@@ -88,6 +88,7 @@ def build_recap(
     *,
     variant: int = 0,
     corrections: Sequence[FieldCorrection] = (),
+    alerts_notice: str = "",
 ) -> str:
     """Récapitulatif complet + demande de confirmation, prêt à être prononcé.
 
@@ -97,7 +98,12 @@ def build_recap(
     amorces = _AMORCES_FR if language is Language.FR else _AMORCES_EN
     recap = amorces[variant % len(amorces)].format(items=_items(form, state.values, language))
     notice = build_corrections_notice(corrections, form, language)
-    return f"{notice} {recap}" if notice else recap
+    texte = f"{notice} {recap}" if notice else recap
+    if not alerts_notice:
+        return texte
+    # Alertes de cohérence (INNO-19.3) : juste avant la demande de confirmation.
+    items, sep, question = texte.rpartition(". ")
+    return f"{items}. {alerts_notice} {question}" if sep else f"{texte} {alerts_notice}"
 
 
 def build_correction_ack(

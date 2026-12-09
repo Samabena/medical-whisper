@@ -19,6 +19,23 @@ def build_corrector(settings: Settings) -> FormCorrectorPort | None:
     return None
 
 
+def build_coherence_checker(settings: Settings):
+    """Alertes de cohérence (INNO-19.3) ; None = désactivées. LLM sur texte libre en option."""
+    if not settings.coherence_alerts:
+        return None
+    from app.application.coherence.checker import CoherenceChecker
+
+    free_text = None
+    if settings.coherence_llm_backend == "openai_compat":
+        from app.infrastructure.extraction.openai_coherence import OpenAICompatFreeTextCoherence
+        from app.infrastructure.llm.factory import build_llm_client
+
+        free_text = OpenAICompatFreeTextCoherence(
+            build_llm_client(settings), model=settings.llm_extractor_model or None
+        )
+    return CoherenceChecker(free_text)
+
+
 def build_flat_extractor(settings: Settings) -> FlatExtractorPort:
     if settings.extractor_backend == "openai_compat":
         from app.infrastructure.extraction.openai_flat_extractor import OpenAICompatFlatExtractor

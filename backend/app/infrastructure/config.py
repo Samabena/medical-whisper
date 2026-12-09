@@ -159,6 +159,10 @@ class Settings(BaseSettings):
     replay_turn_seconds: int = 30
     # Taux du PCM16 mono envoyé par le navigateur (la console rééchantillonne en 16 kHz pour le STT).
     client_audio_sample_rate: int = 16_000
+    # Alertes de cohérence au récapitulatif (INNO-19.3) : constantes / dates impossibles,
+    # allergie ↔ classe prescrite, doublon. LLM réservé au texte libre (optionnel).
+    coherence_alerts: bool = True
+    coherence_llm_backend: Literal["none", "openai_compat"] = "none"
 
     @field_validator("jwt_secret")
     @classmethod

@@ -6,12 +6,24 @@ export interface FormStateMap {
   [field: string]: { valeur: unknown; confiance: string };
 }
 
+export interface CoherenceAlert {
+  code: string;
+  champs: string[];
+  message: string;
+  severite: "critique" | "attention";
+  statut: "a_verifier" | "confirmee" | "corrigee";
+  reference: "brouillon" | "validee";
+}
+
 export interface LiveHandlers {
   onTranscript?: (speaker: string, text: string) => void;
   onFormState?: (state: FormStateMap) => void;
   /** Formulaire complet : l'agent récapitule et attend la validation VOCALE de l'utilisateur. */
   onAwaitingConfirmation?: (recap: string) => void;
   onFinal?: (statut: string, form: FormStateMap) => void;
+  /** Alertes de cohérence (INNO-19.3) : au récap, après une correction, puis au `final` avec
+   *  leur statut (confirmee / corrigee). Elles ne modifient jamais une valeur. */
+  onAlerts?: (alerts: CoherenceAlert[], final: boolean) => void;
   /** Réécoute (INNO-19.1) : vailable=false si l'audio du passage n'est plus en mémoire. */
   onReplay?: (champ: string, available: boolean) => void;
   onError?: (message: string) => void;
@@ -117,9 +129,14 @@ export async function startLive(
         break;
       case "awaiting_confirmation":
         handlers.onAwaitingConfirmation?.(msg.recap ?? "");
+        if (msg.alerts?.length) handlers.onAlerts?.(msg.alerts, false);
+        break;
+      case "coherence_alerts":
+        handlers.onAlerts?.(msg.alerts ?? [], false);
         break;
       case "final":
         handlers.onFinal?.(msg.statut ?? "termine", msg.form);
+        handlers.onAlerts?.(msg.alerts ?? [], true);
         break;
       case "replay_audio":
         if (msg.available && msg.audio) playReplay(msg.audio, msg.sample_rate ?? 16000);
