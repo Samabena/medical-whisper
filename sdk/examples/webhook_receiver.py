@@ -1,4 +1,4 @@
-﻿"""Exemple de récepteur de webhooks Voice-to-Form (FastAPI) — SDK-16.6.
+"""Exemple de récepteur de webhooks Voice-to-Form (FastAPI) — SDK-16.6.
 
     pip install fastapi uvicorn httpx
     VTF_WEBHOOK_SECRET=whsec_... VTF_API_KEY=... uvicorn webhook_receiver:app --port 8001

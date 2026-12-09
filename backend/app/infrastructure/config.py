@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     # Épellations par session (nom, médicament, diagnostic incertain ; « je vais épeler »),
     # deux essais chacune puis champ laissé incertain (LIVE-17.3). 0 = désactivé.
     agent_max_spellings: int = 2
+    # Recherche phonétique (LEX-18.2) : score minimal pour proposer « Vous voulez dire… ? »
+    # (sinon épellation). 0 = désactivée.
+    phonetic_threshold: float = 0.78
 
     @field_validator("jwt_secret")
     @classmethod

@@ -151,6 +151,7 @@ async def live(
         events=events,
         max_questions=config.agent_max_questions,
         max_spellings=config.agent_max_spellings,
+        lexicon=deps.phonetic_index(),
         question_voice_rms=config.barge_in_rms_threshold,
     )
     try:

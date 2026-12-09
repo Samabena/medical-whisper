@@ -107,6 +107,18 @@ def extractor() -> FormExtractorPort:
     return FormExtractor(build_flat_extractor(get_settings()))
 
 
+@lru_cache
+def phonetic_index():
+    """Index phonétique du lexique (LEX-18.2), construit une fois ; None si lexique désactivé."""
+    s = get_settings()
+    if not s.stt_lexicon_enabled or s.phonetic_threshold <= 0:
+        return None
+    from app.application.lexicon.phonetic import PhoneticIndex
+    from app.infrastructure.stt.lexicon import load_lexicon
+
+    return PhoneticIndex(load_lexicon(s.stt_lexicon_dir).entries, threshold=s.phonetic_threshold)
+
+
 def webhooks_enabled() -> bool:
     """Webhooks actifs seulement si la clé de chiffrement des secrets est fournie."""
     return bool(get_settings().webhook_enc_key)

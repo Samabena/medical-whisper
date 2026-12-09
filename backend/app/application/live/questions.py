@@ -21,7 +21,8 @@ class PendingQuestion:
     key: str               # identifiant de dédoublonnage (ex. « incertain:nom »)
     text: str              # texte prononcé
     field: str | None = None  # champ concerné : la question tombe si le champ devient confiant
-    kind: str = "clarification"
+    kind: str = "clarification"  # clarification | epellation | proposition
+    value: str | None = None  # terme proposé (« Vous voulez dire amoxicilline ? »)
 
 
 class QuestionQueue:

@@ -28,6 +28,8 @@ from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
+from app.application.forms.prompt_builder import field_domains
+from app.application.lexicon.phonetic import PhoneticIndex, build_proposal
 from app.application.live.questions import (
     PendingQuestion,
     QuestionQueue,
@@ -90,6 +92,9 @@ from app.domain.value_objects import Confidence, Language, SessionStatus
 
 logger = logging.getLogger(__name__)
 
+# Domaines du lexique où une valeur est confrontée à la recherche phonétique (LEX-18.2).
+_DOMAINES_PHONETIQUES = ("noms", "medicaments", "cim10", "pathologies")
+
 
 def _rms_pcm16(frame: bytes) -> float:
     """Énergie (RMS) d'une trame PCM signée 16 bits little-endian.
@@ -132,6 +137,7 @@ class RunLiveDialogue:
         question_voice_rms: float = 900.0,
         speech_hold_s: float = 0.6,
         max_spellings: int = 0,
+        lexicon: PhoneticIndex | None = None,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -160,6 +166,8 @@ class RunLiveDialogue:
         self._speech_hold_s = speech_hold_s
         # Épellations par session (LIVE-17.3) ; 0 = désactivé.
         self._max_spellings = max_spellings
+        # Recherche phonétique dans le lexique (LEX-18.2) ; None = pas de proposition.
+        self._lexicon = lexicon
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -314,23 +322,60 @@ class RunLiveDialogue:
             await say(q.text)
             return True
 
+        def spell_or_ask(nom: str) -> None:
+            f = champs.get(nom)
+            if self._max_spellings > 0 and f is not None and is_spellable(f):
+                # Nom, médicament, diagnostic incertain : on fait épeler (LIVE-17.3).
+                questions.add(PendingQuestion(
+                    key=f"epeler:{nom}", text=build_spell_request(f.label, langue),
+                    field=nom, kind="epellation",
+                ))
+            else:
+                questions.add(uncertain_question(form, nom, langue))
+
+        def lexicon_check(nom: str, fv: FieldValue) -> str | None:
+            """Valeur confrontée au lexique (LEX-18.2) : « exact », « propose », « inconnu »
+            ou None (champ non concerné). Met en file la proposition ou l'épellation."""
+            f = champs.get(nom)
+            if self._lexicon is None or f is None or not is_spellable(f):
+                return None
+            if not isinstance(fv.valeur, str) or not fv.valeur.strip():
+                return None
+            domaines = [d for d in field_domains(f) if d in _DOMAINES_PHONETIQUES]
+            if not domaines:
+                return None
+            match = self._lexicon.suggest(fv.valeur, domaines)
+            if match is not None and match.exact:
+                return "exact"
+            if match is not None:
+                questions.discard_field(nom)
+                questions.add(PendingQuestion(
+                    key=f"proposer:{nom}:{match.term.casefold()}",
+                    text=build_proposal(match.term, langue),
+                    field=nom, kind="proposition", value=match.term,
+                ))
+                return "propose"
+            # Hors lexique et sans voisin phonétique : épellation, sauf pour un nom propre
+            # dicté avec assurance (les noms forment un ensemble ouvert).
+            if fv.confiance is Confidence.INCERTAIN or domaines != ["noms"]:
+                questions.discard_field(nom)
+                spell_or_ask(nom)
+                return "inconnu"
+            return None
+
         def queue_questions(avant: dict) -> None:
-            """Champs devenus incertains → question ; champs confiants → questions retirées."""
+            """Champs incertains ou hors lexique → question ; champs confiants → retirées."""
             if not questions.enabled:
                 return
             for nom, fv in state.values.items():
+                change = avant.get(nom) != fv
+                verdict = lexicon_check(nom, fv) if change else None
+                if verdict in ("propose", "inconnu"):
+                    continue
                 if fv.confiance is Confidence.CONFIANT:
                     questions.discard_field(nom)
-                elif fv.confiance is Confidence.INCERTAIN and avant.get(nom) != fv:
-                    f = champs.get(nom)
-                    if self._max_spellings > 0 and f is not None and is_spellable(f):
-                        # Nom, médicament, diagnostic incertain : on fait épeler (LIVE-17.3).
-                        questions.add(PendingQuestion(
-                            key=f"epeler:{nom}", text=build_spell_request(f.label, langue),
-                            field=nom, kind="epellation",
-                        ))
-                    else:
-                        questions.add(uncertain_question(form, nom, langue))
+                elif fv.confiance is Confidence.INCERTAIN and change:
+                    spell_or_ask(nom)
 
         async def publish_finished(statut: str) -> None:
             """session.completed / session.incomplete vers la plateforme (INT-16.4)."""
@@ -508,6 +553,29 @@ class RunLiveDialogue:
                         questions.defer(q, final=final)
                         self._metric_incr("questions_deferred")
                         reporte = True  # « plus tard » : rien à extraire
+                    elif q.kind == "proposition" and q.field and q.value:
+                        intention = detect_intent(text, langue)
+                        if intention == "confirme":  # « Vous voulez dire amoxicilline ? — Oui »
+                            avant = dict(state.values)
+                            state.values[q.field] = FieldValue(
+                                q.value, Confidence.CONFIANT, turns["n"]
+                            )
+                            questions.discard_field(q.field)
+                            self._metric_incr("proposals_accepted")
+                            await conn.send_json(
+                                {"type": "form_state", "state": form_state_to_dict(state)}
+                            )
+                            await emit_changes(avant)
+                            reporte = True
+                        elif intention == "infirme" and len(text.split()) <= 3:
+                            self._metric_incr("proposals_refused")
+                            if spelling_available():  # « Non » tout court : on fait épeler
+                                f = champs.get(q.field)
+                                await enter_spelling(
+                                    q.field, None,
+                                    build_spell_request(f.label if f else q.field, langue),
+                                )
+                                return
                 if not reporte and spelling_available() and wants_to_spell(text, langue):
                     champ = target_field(form, state, text, question_champ)
                     if champ is not None:  # « je vais épeler… » : sous-état épellation

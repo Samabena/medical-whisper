@@ -187,11 +187,18 @@ def relevant_domains(form: FormDefinition) -> list[str]:
     """Domaines du lexique concernés par les champs du formulaire, par ordre d'apparition."""
     domaines: list[str] = []
     for f in form.fields:
-        texte = unicodedata.normalize("NFD", f"{f.name} {f.label} {f.description}".lower())
-        texte = "".join(c for c in texte if unicodedata.category(c) != "Mn").replace("_", " ")
-        for motif, doms in _DOMAINES_PAR_MOT:
-            if re.search(motif, texte):
-                domaines.extend(d for d in doms if d not in domaines)
+        domaines.extend(d for d in field_domains(f) if d not in domaines)
+    return domaines
+
+
+def field_domains(f: FormField) -> list[str]:
+    """Domaines du lexique d'un champ (« Traitement » → médicaments, abréviations)."""
+    texte = unicodedata.normalize("NFD", f"{f.name} {f.label} {f.description}".lower())
+    texte = "".join(c for c in texte if unicodedata.category(c) != "Mn").replace("_", " ")
+    domaines: list[str] = []
+    for motif, doms in _DOMAINES_PAR_MOT:
+        if re.search(motif, texte):
+            domaines.extend(d for d in doms if d not in domaines)
     return domaines
 
 
