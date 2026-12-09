@@ -71,15 +71,26 @@ class Settings(BaseSettings):
     # null    : aucune extraction (plomberie pure).
     # keyword : extraction déterministe « champ: valeur » (dev/test, sans LLM).
     # ollama  : extraction NL réelle via Ollama (auto-hébergeable, données de santé).
-    extractor_backend: Literal["null", "keyword", "ollama"] = "null"
+    # openai_compat : extraction via llama-server (Qwen3-Omni, JSON imposé), EPIC 12.
+    extractor_backend: Literal["null", "keyword", "ollama", "openai_compat"] = "null"
     ollama_host: str = "https://ollama.com"  # Ollama Cloud (clé API requise)
     ollama_model: str = "gpt-oss:120b-cloud"
     ollama_api_key: str = ""
     # Modèles distincts agent (rapide) / extracteur (précis) — vide ⇒ `ollama_model`.
     llm_agent_model: str = ""
     llm_extractor_model: str = ""
-    # Agent conversationnel du sandwich : scripted (dev, sans LLM) ou ollama (streaming).
-    agent_backend: Literal["scripted", "ollama"] = "scripted"
+    # Agent conversationnel du sandwich : scripted (dev, sans LLM), ollama (streaming) ou
+    # openai_compat (llama-server Qwen3-Omni sur notre GPU, EPIC 12).
+    agent_backend: Literal["scripted", "ollama", "openai_compat"] = "scripted"
+
+    # --- LLM auto-hébergé, API compatible OpenAI (EPIC 12) ----------------
+    # llama-server (llama.cpp CUDA) sur le GPU Novita, atteint par tunnel SSH / WireGuard :
+    # JAMAIS exposé sur Internet. Utilisé par agent_backend / extractor_backend = openai_compat.
+    llm_url: str = "http://127.0.0.1:8080/v1"
+    llm_api_key: str = ""
+    llm_model: str = "qwen3-omni"  # alias --alias de llama-server ; agent/extracteur surchargeables
+    llm_timeout_seconds: float = 30.0  # délai max d'une réponse (au-delà : LLM indisponible)
+    llm_connect_timeout_seconds: float = 5.0
 
     # --- Sécurité (OBLIGATOIRES, pas de défaut) ---------------------------
     jwt_secret: str

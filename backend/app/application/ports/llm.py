@@ -13,6 +13,18 @@ from typing import Protocol
 from app.domain.entities import FormDefinition
 
 
+class LlmError(RuntimeError):
+    """Échec d'un appel au LLM (requête refusée, réponse inexploitable)."""
+
+
+class LlmUnavailableError(LlmError):
+    """LLM injoignable : délai dépassé, connexion refusée, erreur serveur ou clé refusée.
+
+    Distincte de `LlmError` : le service entier est inutilisable (GPU arrêté, tunnel coupé).
+    L'orchestrateur prévient alors l'utilisateur et clôt la session en « incomplet » (LIVE-12.5).
+    """
+
+
 class FlatExtractorPort(Protocol):
     async def extract(self, transcript: str, form: FormDefinition) -> dict[str, object]:
         """Renvoie {nom_champ: valeur_scalaire} pour les champs reconnus dans le transcript."""
