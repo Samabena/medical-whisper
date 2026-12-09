@@ -9,7 +9,7 @@ d'abord l'architecture actuelle (BENCH-13.2), puis Omni, avec le même jeu et la
 ne doit y figurer : les noms sont construits à partir des listes du corpus et ne désignent personne.
 
 ```
-bench/data/
+bench/data/heldout/      ← jeu d'ÉVALUATION (on mesure, on ne règle pas)
   form.json        {"form_id", "titre", "langue": "fr", "fields": [{name, label, type, required?, enum_values?, description?}]}
   manifest.jsonl   {"id": "p01", "audio": "p01.wav", "transcript": "...", "champs": {...}, "termes": ["Kouassi", "amoxicilline"]}
   p01.wav …        16 kHz mono 16 bits : ffmpeg -i in.m4a -ar 16000 -ac 1 -sample_fmt s16 p01.wav
@@ -19,14 +19,33 @@ Contenu attendu : 30 à 50 phrases de consultation dites par de vraies voix (pas
 avec des noms ivoiriens, des médicaments, des dates, des chiffres et quelques phrases en nouchi.
 Ce jeu ne sert **jamais** à régler les consignes.
 
+## Jeu de test séparé (LEX-18.3)
+
+| Dossier | Rôle | Qui le lit |
+|---------|------|------------|
+| `bench/data/heldout/` | évaluation (BENCH-13.2/13.3, comparaisons) | `bench.run` uniquement |
+| `bench/data/tuning/` | réglage des consignes, exemples, lexique | les personnes qui itèrent sur les consignes |
+
+Règles :
+- les phrases de `tuning/` sont construites **séparément** à partir du corpus (autres noms,
+  autres tournures) ; on ne copie jamais une phrase de `heldout/` vers `tuning/` ;
+- on n'ouvre pas `heldout/manifest.jsonl` pour écrire une consigne, un exemple few-shot ou une
+  entrée de lexique ; on n'y regarde que les **scores** sortis par `bench.run` ;
+- après tout ajout de phrases d'évaluation : `python -m bench.heldout register --data bench/data/heldout`.
+  Le registre `bench/heldout_fingerprints.txt` (versionné) ne contient que des empreintes
+  SHA-256 des suites de 6 mots, jamais le texte ;
+- `tests/test_heldout_guard.py` (et `python -m bench.heldout check`) échoue si une consigne
+  générée ou un texte source de `app/` reprend une de ces suites. Les termes isolés du lexique
+  (« Kouassi », « amoxicilline ») restent permis : seules les phrases sont protégées.
+
 ## Lancer
 
 Depuis `backend/`, avec un `.env` qui renseigne `WHISPERLIVE_URL`, `LLM_URL` et `LLM_API_KEY`
 (GPU allumé, tunnel ouvert), et éventuellement `TTS_BACKEND=piper_http` pour mesurer le premier son :
 
 ```bash
-python -m bench.run --data bench/data --stt whisperlive --passes 5 --out bench/out/whisper.csv
-python -m bench.run --data bench/data --stt omni        --passes 5 --out bench/out/omni.csv
+python -m bench.run --data bench/data/heldout --stt whisperlive --passes 5 --out bench/out/whisper.csv
+python -m bench.run --data bench/data/heldout --stt omni        --passes 5 --out bench/out/omni.csv
 ```
 
 - `--realtime` : envoie l'audio à WhisperLive au rythme réel (latence plus représentative).

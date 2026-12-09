@@ -1,0 +1,3 @@
+# Empreintes du jeu d'evaluation (LEX-18.3) - suites de 6 mots, SHA-256 tronque.
+# Vide tant que le jeu d'evaluation (bench/data/heldout/) n'est pas enregistre.
+# Regenerer : python -m bench.heldout register --data bench/data/heldout
