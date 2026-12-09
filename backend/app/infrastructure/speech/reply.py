@@ -37,7 +37,7 @@ class ReplyProvider(Protocol):
     """
 
     def opening(self) -> AsyncIterator[str]: ...
-    def reply(self, user_text: str) -> AsyncIterator[str]: ...
+    def reply(self, user_text: str, audio: bytes | None = None) -> AsyncIterator[str]: ...
 
 
 @dataclass
@@ -56,7 +56,7 @@ class ScriptedReply:
     async def opening(self) -> AsyncIterator[str]:
         yield self.greeting
 
-    async def reply(self, user_text: str) -> AsyncIterator[str]:
+    async def reply(self, user_text: str, audio: bytes | None = None) -> AsyncIterator[str]:
         if self._idx < len(self.replies):
             texte = self.replies[self._idx]
             self._idx += 1
@@ -92,12 +92,22 @@ class _HistoryReply:
     def _generate(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
         raise NotImplementedError
 
-    async def _stream(self, consigne: str) -> AsyncIterator[str]:
-        self._messages.append({"role": "user", "content": consigne})
+    def _user_content(self, texte: str, audio: bytes | None) -> Any:
+        """Contenu du message utilisateur. Les agents texte ignorent l'audio."""
+        return texte
+
+    async def _stream(self, consigne: str, audio: bytes | None = None) -> AsyncIterator[str]:
+        message: dict[str, Any] = {"role": "user", "content": self._user_content(consigne, audio)}
+        self._messages.append(message)
         morceaux: list[str] = []
-        async for bout in self._generate(self._messages):
-            morceaux.append(bout)
-            yield bout
+        try:
+            async for bout in self._generate(self._messages):
+                morceaux.append(bout)
+                yield bout
+        finally:
+            # L'audio ne sert qu'au tour courant : l'historique garde le texte seul (sinon
+            # chaque requête renverrait tout l'audio de la session au GPU).
+            message["content"] = consigne
         if morceaux:
             self._messages.append({"role": "assistant", "content": "".join(morceaux)})
 
@@ -110,8 +120,10 @@ class _HistoryReply:
             # L'amorce est une consigne interne : on la retire de l'historique.
             self._messages = [m for m in self._messages if m["content"] != amorce]
 
-    async def reply(self, user_text: str) -> AsyncIterator[str]:
-        async for bout in self._stream(user_text):
+    async def reply(self, user_text: str, audio: bytes | None = None) -> AsyncIterator[str]:
+        """Réplique au tour utilisateur. `audio` (PCM 16 kHz de la phrase) est joint à la
+        requête par les agents qui écoutent (Omni, VOX-14.4) ; les autres l'ignorent."""
+        async for bout in self._stream(user_text, audio):
             yield bout
 
 
@@ -164,9 +176,19 @@ class OpenAICompatStreamingReply(_HistoryReply):
     model: str | None = None
     max_tokens: int = 1024
     temperature: float = 0.6
+    # VOX-14.4 : joint l'audio de la phrase au message utilisateur (`input_audio`), pour
+    # qu'Omni entende le ton, les hésitations et ce que la transcription a pu manquer.
+    attach_audio: bool = False
 
     def __post_init__(self) -> None:
         self._init_history()
+
+    def _user_content(self, texte: str, audio: bytes | None) -> Any:
+        if not (self.attach_audio and audio):
+            return texte
+        from app.infrastructure.stt.omni_transcriber import audio_content_part
+
+        return [{"type": "text", "text": texte}, audio_content_part(audio)]
 
     async def _generate(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
         try:

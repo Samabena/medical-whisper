@@ -96,6 +96,49 @@ async def test_abandon_du_flux_au_barge_in():
     await gen.aclose()
 
 
+# --- VOX-14.4 : audio de la phrase joint ----------------------------------------
+async def test_audio_joint_au_message_utilisateur_puis_retire_de_l_historique():
+    import base64
+
+    gpu = FauxGpu(("Quel âge ?",), ("Noté.",))
+    reply = reply_avec(gpu)
+    reply.attach_audio = True
+    pcm = b"\x01\x00" * 1600  # 0,1 s à 16 kHz
+
+    _ = [m async for m in reply.reply("Le patient s'appelle Kouassi.", audio=pcm)]
+    contenu = gpu.requetes[0]["messages"][-1]["content"]
+    assert contenu[0] == {"type": "text", "text": "Le patient s'appelle Kouassi."}
+    assert contenu[1]["type"] == "input_audio"
+    assert contenu[1]["input_audio"]["format"] == "wav"
+    wav = base64.b64decode(contenu[1]["input_audio"]["data"])
+    assert wav[:4] == b"RIFF" and wav.endswith(pcm)
+
+    # Tour suivant : l'historique ne renvoie que le texte du tour précédent.
+    _ = [m async for m in reply.reply("Il a 45 ans.", audio=pcm)]
+    second = gpu.requetes[1]["messages"]
+    assert {"role": "user", "content": "Le patient s'appelle Kouassi."} in second
+    assert sum(1 for m in second if isinstance(m["content"], list)) == 1  # le tour courant
+
+
+async def test_sans_option_l_audio_est_ignore():
+    gpu = FauxGpu(("ok",))
+    reply = reply_avec(gpu)
+    _ = [m async for m in reply.reply("bonjour", audio=b"\x00\x00" * 100)]
+    assert gpu.requetes[0]["messages"][-1] == {"role": "user", "content": "bonjour"}
+
+
+async def test_audio_retire_de_l_historique_meme_si_le_gpu_tombe():
+    def panne(req):
+        raise httpx.ConnectError("refused", request=req)
+
+    reply = reply_avec(panne)
+    reply.attach_audio = True
+    with pytest.raises(LlmUnavailableError):
+        async for _ in reply.reply("bonjour", audio=b"\x00\x00" * 100):
+            pass
+    assert all(isinstance(m["content"], str) for m in reply._messages)
+
+
 def test_factory_branche_openai_compat_avec_client_partage():
     s = Settings(
         _env_file=None, jwt_secret="x" * 32, admin_password="y",
