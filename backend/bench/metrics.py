@@ -39,10 +39,65 @@ def _edit_distance(ref: list[str], hyp: list[str]) -> int:
     return prev[-1]
 
 
+_UNITES = ("zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf",
+            "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize")
+_DIZAINES = {2: "vingt", 3: "trente", 4: "quarante", 5: "cinquante", 6: "soixante"}
+
+
+def _moins_de_cent(n: int) -> str:
+    if n <= 16:
+        return _UNITES[n]
+    if n < 20:
+        return f"dix {_UNITES[n - 10]}"
+    d, u = divmod(n, 10)
+    if d in (7, 9):  # soixante-dix…, quatre-vingt-dix…
+        base, reste = ("soixante", n - 60) if d == 7 else ("quatre vingt", n - 80)
+        liaison = " et " if reste == 11 and d == 7 else " "
+        return f"{base}{liaison}{_moins_de_cent(reste)}"
+    base = "quatre vingt" if d == 8 else _DIZAINES[d]
+    if u == 0:
+        return base
+    return f"{base} et un" if u == 1 and d != 8 else f"{base} {_UNITES[u]}"
+
+
+def nombre_en_lettres(n: int) -> str:
+    """Entier → lettres françaises, tirets et pluriels de vingt/cent effacés (forme du WER).
+
+    Au-delà de 999 999, renvoie les chiffres tels quels (cas absent d'une dictée médicale)."""
+    if n < 100:
+        return _moins_de_cent(n)
+    if n < 1000:
+        c, r = divmod(n, 100)
+        tete = "cent" if c == 1 else f"{_UNITES[c]} cent"
+        return tete if r == 0 else f"{tete} {_moins_de_cent(r)}"
+    if n < 1_000_000:
+        m, r = divmod(n, 1000)
+        tete = "mille" if m == 1 else f"{nombre_en_lettres(m)} mille"
+        return tete if r == 0 else f"{tete} {nombre_en_lettres(r)}"
+    return str(n)
+
+
+def _forme_wer(text: str) -> list[str]:
+    """Mots comparés par le WER : chiffres écrits en lettres (« 63 » ≡ « soixante-trois »),
+    « vingts »/« cents » ramenés au singulier, pour ne pas compter la graphie comme une erreur."""
+    mots: list[str] = []
+    for mot in normalize(text).split():
+        if mot.isdigit():
+            mots.extend(nombre_en_lettres(int(mot)).split())
+        elif mot in ("vingts", "cents"):
+            mots.append(mot[:-1])
+        else:
+            mots.append(mot)
+    return mots
+
+
 def wer(reference: str, hypothesis: str) -> float:
-    """Word Error Rate : (substitutions + suppressions + insertions) / mots de référence."""
-    ref = normalize(reference).split()
-    hyp = normalize(hypothesis).split()
+    """Word Error Rate : (substitutions + suppressions + insertions) / mots de référence.
+
+    Les nombres sont comparés en lettres des deux côtés (Whisper écrit « 63 ans », la
+    référence « soixante-trois ans ») : seule une vraie erreur de nombre est comptée."""
+    ref = _forme_wer(reference)
+    hyp = _forme_wer(hypothesis)
     if not ref:
         return 0.0 if not hyp else 1.0
     return _edit_distance(ref, hyp) / len(ref)

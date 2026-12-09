@@ -19,7 +19,14 @@ from app.infrastructure.llm.openai_compat import OpenAICompatClient
 from app.infrastructure.stt.omni_transcriber import OmniTranscriber, pcm16_to_wav
 from app.infrastructure.stt.stub import StubSttStream
 from bench.dataset import load_form, load_items, read_pcm16_mono_16k
-from bench.metrics import field_matches, normalize, summarize, term_hits, wer
+from bench.metrics import (
+    field_matches,
+    nombre_en_lettres,
+    normalize,
+    summarize,
+    term_hits,
+    wer,
+)
 from bench.run import run_item
 from bench.transcribers import SttStreamTranscriber, UtteranceTranscriber
 
@@ -29,6 +36,25 @@ def test_wer():
     assert wer("le patient a de la fièvre", "le patient a de la fièvre") == 0.0
     assert wer("le patient a de la fièvre", "Le patient a la fièvre.") == pytest.approx(1 / 6)
     assert wer("", "") == 0.0 and wer("", "bruit") == 1.0
+
+
+@pytest.mark.parametrize("n, lettres", [
+    (0, "zéro"), (16, "seize"), (17, "dix sept"), (21, "vingt et un"), (71, "soixante et onze"),
+    (72, "soixante douze"), (80, "quatre vingt"), (81, "quatre vingt un"),
+    (91, "quatre vingt onze"), (100, "cent"), (200, "deux cent"), (138, "cent trente huit"),
+    (1000, "mille"), (2026, "deux mille vingt six"), (62400, "soixante deux mille quatre cent"),
+])
+def test_nombre_en_lettres(n, lettres):
+    assert nombre_en_lettres(n) == lettres
+
+
+def test_wer_compare_les_nombres_en_lettres():
+    ref = "Monsieur Traoré, soixante-trois ans, tension seize dix, quatre-vingts kilos."
+    assert wer(ref, "Monsieur Traoré, 63 ans, tension 16-10, 80 kilos.") == 0.0
+    assert wer("Consultation du douze décembre deux mille vingt-six.",
+               "Consultation du 12 décembre 2026") == 0.0
+    # une vraie erreur de nombre reste comptée
+    assert wer("tension à treize huit", "tension à 138") > 0
 
 
 def test_normalize_et_termes_sans_accents():
@@ -167,3 +193,19 @@ async def test_run_item_mesure_transcription_extraction_et_agent(jeu: Path):
     assert (row["terms_found"], row["fields_ok"], row["json_valid"]) == (1, 2, True)
     assert row["llm_ttft_ms"] is not None and row["first_sound_ms"] is not None
     assert row["tts_first_ms"] is None  # TTS stub : pas de mesure du premier son synthétisé
+
+
+async def test_run_item_stt_seul_n_appelle_jamais_le_llm(jeu: Path):
+    def interdit(req):
+        raise AssertionError("aucun appel LLM attendu en --stt-only")
+
+    client = OpenAICompatClient("http://gpu/v1", transport=httpx.MockTransport(interdit))
+    form = load_form(jeu / "form.json")
+    (item,) = load_items(jeu)
+    settings = Settings(_env_file=None, jwt_secret="x" * 32, admin_password="y")
+    stream = StubSttStream(utterances=["Le patient Kouassi a 45 ans"])
+    row = await run_item(item, 1, SttStreamTranscriber(stream, timeout_s=1), form,
+                         ["Kouassi"], client, settings, with_agent=False, with_extract=False)
+    assert row["wer"] == 0.0 and row["terms_found"] == 1
+    assert (row["fields_ok"], row["fields_total"], row["json_valid"]) == (0, 0, None)
+    assert row["llm_ttft_ms"] is None

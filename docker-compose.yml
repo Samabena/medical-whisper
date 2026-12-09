@@ -16,6 +16,8 @@
 #                    avec dev pour tester en local : docker compose --profile dev --profile voice up
 #   prod           → pile complète + reverse-proxy TLS (Caddy).
 #                    docker compose --profile prod up --build -d
+#   stt            → STT local faster-whisper (remplace srv-team-ia, sert le banc BENCH-13.2).
+#                    docker compose --profile stt up -d --build stt
 #
 # Tout est piloté par .env (jamais commité). Voir .env.example. La bascule stub↔sandwich
 # se fait via SPEECH_AGENT dans .env (pas via un profil).
@@ -135,5 +137,34 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- STT local (faster-whisper, CPU)
+  # Remplaçant du serveur de l'équipe (srv-team-ia:9300) quand il est indisponible, et serveur
+  # du banc BENCH-13.2. Même protocole WhisperLive (config JSON + float32 16 kHz), hotwords et
+  # amorce du client pris en compte. Profil `stt` à part : jamais démarré par dev/prod.
+  #   docker compose --profile stt up -d --build stt
+  #   depuis l'hôte (banc)  : WHISPERLIVE_URL=ws://localhost:9300
+  #   depuis le backend     : WHISPERLIVE_URL=ws://stt:9090
+  stt:
+    build:
+      context: ./stt-server
+    profiles: [stt]
+    ports: ["127.0.0.1:9300:9090"]
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}       # large-v3 pour le banc si le CPU suit
+      STT_CPU_THREADS: ${STT_CPU_THREADS:-8}
+      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-1}
+    volumes: [whisper_models:/models]              # cache HF : modèle téléchargé une seule fois
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost',9090),2).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s                           # 1er démarrage : téléchargement du modèle
+    restart: unless-stopped
+
 networks:
   internal: {}
+
+volumes:
+  whisper_models: {}

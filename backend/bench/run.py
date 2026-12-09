@@ -4,6 +4,8 @@ Usage (depuis backend/, .env chargé : WHISPERLIVE_URL, LLM_URL, LLM_API_KEY, TT
 
     python -m bench.run --data bench/data --stt whisperlive --passes 5 --out bench/out/whisper.csv
     python -m bench.run --data bench/data --stt omni        --passes 5 --out bench/out/omni.csv
+    # transcription seule, sans LLM (en attendant l'instance GPU) :
+    python -m bench.run --data bench/data --stt whisperlive --stt-only --passes 5 --out bench/out/whisper_stt.csv
 
 Pour chaque phrase et chaque passage : transcription (WER, termes du lexique retrouvés),
 extraction JSON par le LLM auto-hébergé (champs justes, JSON valide), premier token de la
@@ -133,12 +135,15 @@ async def tts_first_chunk(settings: Settings, phrase: str) -> float | None:
 
 async def run_item(item: BenchItem, passage: int, transcriber: BenchTranscriber,
                    form: FormDefinition, hotwords: list[str], client: OpenAICompatClient,
-                   settings: Settings, with_agent: bool) -> dict:
+                   settings: Settings, with_agent: bool, with_extract: bool = True) -> dict:
     pcm = read_pcm16_mono_16k(item.audio)
     hyp, stt_ms = await transcriber.transcribe(pcm, hotwords)
     trouves, total = term_hits(item.termes, hyp)
-    champs, json_ok = await extract_raw(client, form, hyp) if hyp else ({}, False)
-    ok, n = field_matches(item.champs, champs)
+    json_ok: bool | None = None
+    ok = n = 0
+    if with_extract:
+        champs, json_ok = await extract_raw(client, form, hyp) if hyp else ({}, False)
+        ok, n = field_matches(item.champs, champs)
     ttft, phrase = (await agent_ttft(client, form, hyp, settings)) if with_agent and hyp else (None, "")
     tts_ms = await tts_first_chunk(settings, phrase) if with_agent else None
     premier = stt_ms + ttft + (tts_ms or 0.0) if ttft is not None else None
@@ -161,7 +166,12 @@ async def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, required=True, help="CSV détaillé")
     p.add_argument("--no-agent", action="store_true", help="ne pas mesurer la réponse ni le TTS")
     p.add_argument("--realtime", action="store_true", help="WhisperLive : audio au rythme réel")
+    p.add_argument("--stt-only", action="store_true",
+                   help="transcription seule (WER, termes, délai STT) : aucun appel au LLM")
     args = p.parse_args(argv)
+    if args.stt_only and args.stt == "omni":
+        p.error("--stt-only n'a pas de sens avec --stt omni (Omni transcrit via le LLM)")
+    with_agent = not (args.no_agent or args.stt_only)
 
     settings = get_settings()
     form = load_form(args.data / "form.json")
@@ -175,11 +185,11 @@ async def main(argv: list[str] | None = None) -> int:
         for passage in range(1, args.passes + 1):
             for item in items:
                 row = await run_item(item, passage, transcriber, form, hotwords, client,
-                                     settings, not args.no_agent)
+                                     settings, with_agent, with_extract=not args.stt_only)
                 rows.append(row)
+                champs = "" if args.stt_only else f" champs={row['fields_ok']}/{row['fields_total']}"
                 print(f"[{passage}/{args.passes}] {item.id} WER={row['wer']:.2f} "
-                      f"termes={row['terms_found']}/{row['terms_total']} "
-                      f"champs={row['fields_ok']}/{row['fields_total']}")
+                      f"termes={row['terms_found']}/{row['terms_total']}{champs}")
     finally:
         await client.aclose()
 
@@ -189,6 +199,8 @@ async def main(argv: list[str] | None = None) -> int:
         w.writeheader()
         w.writerows(rows)
     resume = {"config": transcriber.name, "passes": args.passes, **summarize(rows)}
+    if args.stt_only:  # pas d'extraction : ces taux n'ont pas été mesurés
+        resume.update(champs_justes=None, json_valide=None, stt_only=True)
     args.out.with_suffix(".summary.json").write_text(
         json.dumps(resume, indent=2, ensure_ascii=False), encoding="utf-8"
     )
