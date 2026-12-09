@@ -1,4 +1,4 @@
-"""Sélection de l'extracteur plat selon la configuration (dev null / prod ollama)."""
+"""Sélection de l'extracteur plat selon la configuration (dev null / ollama / openai_compat)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,14 @@ from app.infrastructure.config import Settings
 
 
 def build_flat_extractor(settings: Settings) -> FlatExtractorPort:
+    if settings.extractor_backend == "openai_compat":
+        from app.infrastructure.extraction.openai_flat_extractor import OpenAICompatFlatExtractor
+        from app.infrastructure.llm.factory import build_llm_client
+
+        return OpenAICompatFlatExtractor(
+            build_llm_client(settings), model=settings.llm_extractor_model or None
+        )
+
     if settings.extractor_backend == "ollama":
         from app.infrastructure.extraction.ollama_flat_extractor import OllamaFlatExtractor
 

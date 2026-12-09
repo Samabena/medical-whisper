@@ -7,36 +7,13 @@ un tiers). L'import d'`ollama` est paresseux pour ne pas peser sur le profil `nu
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 
 from app.application.forms.prompt_builder import build_extraction_prompt, build_flat_schema
 from app.domain.entities import FormDefinition
+from app.infrastructure.extraction.json_parse import parse_json_objet as _parse_json_objet
 
 logger = logging.getLogger(__name__)
-
-_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
-
-
-def _parse_json_objet(contenu: str) -> dict[str, object]:
-    """Parse le JSON renvoyé par le LLM, tolérant aux blocs ```json``` et au texte autour.
-
-    Certains modèles (gpt-oss) n'appliquent pas strictement `format=schema` et enrobent
-    le JSON dans un bloc Markdown ou ajoutent du texte. On récupère le premier objet JSON.
-    """
-    contenu = contenu.strip()
-    fence = _FENCE.search(contenu)
-    if fence:
-        contenu = fence.group(1).strip()
-    try:
-        return json.loads(contenu)
-    except (ValueError, TypeError):
-        pass
-    debut, fin = contenu.find("{"), contenu.rfind("}")
-    if 0 <= debut < fin:
-        return json.loads(contenu[debut : fin + 1])
-    raise ValueError("aucun objet JSON exploitable")
 
 
 class OllamaFlatExtractor:
