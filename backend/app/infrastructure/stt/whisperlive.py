@@ -18,12 +18,6 @@ import logging
 import sys
 import uuid
 from dataclasses import dataclass, field
-
-try:  # audioop : rééchantillonnage de qualité (stdlib, présent en 3.11).
-    import audioop  # type: ignore
-except ImportError:  # pragma: no cover — retiré en 3.13
-    audioop = None  # type: ignore
-
 from typing import TYPE_CHECKING
 
 from app.application.ports.stt import (
@@ -34,6 +28,7 @@ from app.application.ports.stt import (
     WordConf,
 )
 from app.domain.value_objects import Language
+from app.infrastructure.audio.resample import Resampler
 
 if TYPE_CHECKING:  # import runtime paresseux dans open() (démarrage léger)
     from app.infrastructure.stt.lexicon import Lexicon
@@ -111,24 +106,8 @@ class WhisperLiveSession:
     def __post_init__(self) -> None:
         self._closed = False
         self._last_partial = ""
-        self._rate_state = None  # état du rééchantillonneur (audioop.ratecv)
+        self._resampler = Resampler(self.input_rate, WHISPER_RATE)  # no-op si déjà à 16 k
         self._reader = asyncio.create_task(self._lire())
-
-    def _to_16k_s16le(self, frame: bytes) -> bytes:
-        """Rééchantillonne le PCM s16le mono entrant vers 16 kHz (no-op si déjà à 16 k)."""
-        if self.input_rate == WHISPER_RATE or not frame:
-            return frame
-        if audioop is None:  # repli : décimation linéaire entière simple
-            ratio = self.input_rate // WHISPER_RATE
-            if ratio <= 1:
-                return frame
-            ints = array.array("h")
-            ints.frombytes(frame)
-            return array.array("h", ints[::ratio]).tobytes()
-        converted, self._rate_state = audioop.ratecv(
-            frame, 2, 1, self.input_rate, WHISPER_RATE, self._rate_state
-        )
-        return converted
 
     async def _lire(self) -> None:
         try:
@@ -182,7 +161,7 @@ class WhisperLiveSession:
     async def send_audio(self, frame: bytes) -> None:
         if self._closed:
             return
-        frame = self._to_16k_s16le(frame)
+        frame = self._resampler.convert(frame)
         if self.audio_format == "float32":
             frame = _pcm16_to_float32_bytes(frame)  # WhisperLive standard
         await self.ws.send(frame)  # type: ignore[attr-defined]  # sinon PCM s16le brut
