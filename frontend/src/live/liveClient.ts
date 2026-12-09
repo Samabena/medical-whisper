@@ -239,9 +239,12 @@ export async function startLive(
           const f = i - i0;
           out.push(data[i0] * (1 - f) + data[i0 + 1] * f); // interpolation linéaire
         }
-        const consumed = i | 0;
-        carry = data.slice(consumed);
-        readPos = i - consumed;
+        // En descendant en fréquence (step > 1), i peut dépasser la fin du bloc : data.slice
+        // rendrait alors un report vide et l'avance au-delà de la fin serait perdue. On garde
+        // au moins le dernier échantillon et on reporte l'avance entière dans readPos.
+        const keep = Math.max(0, Math.min(i | 0, data.length - 1));
+        carry = data.slice(keep);
+        readPos = i - keep;
         const buf = new Int16Array(out.length);
         for (let k = 0; k < out.length; k++) {
           buf[k] = Math.max(-1, Math.min(1, out[k])) * 0x7fff;
