@@ -128,9 +128,9 @@ class SandwichSpeechSession:
                 elif isinstance(ev, SttFinal):
                     if ev.text.strip():
                         await self._out.put(Transcript(ev.text, "user", is_final=True))
-                        # En phase récap, l'orchestrateur pilote le dialogue
-                        # (récap/corrections/validation) : pas d'auto-réponse LLM.
-                        if self._phase != "recap":
+                        # Hors collecte (correction finale, récap), l'orchestrateur pilote
+                        # le dialogue (récap/corrections/validation) : pas d'auto-réponse LLM.
+                        if self._phase == "collecte":
                             await self._dire(self.reply.reply(ev.text))
         except asyncio.CancelledError:
             raise

@@ -136,6 +136,21 @@ class FieldValue:
     source_turn: int | None = None
 
 
+@dataclass(frozen=True)
+class FieldCorrection:
+    """Correction d'un champ par la relecture finale de la dictée (EPIC 15).
+
+    `type` : « contradiction » (la dictée dit autre chose plus loin), « format »
+    (normalisation date/dose/unité) ou « lexique » (orthographe d'un terme connu).
+    """
+
+    champ: str
+    ancienne: object | None
+    nouvelle: object
+    raison: str = ""
+    type: str = "contradiction"
+
+
 @dataclass
 class FormState:
     """État courant d'un formulaire en cours de remplissage (EPIC 8)."""

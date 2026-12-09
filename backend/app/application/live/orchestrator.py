@@ -27,14 +27,17 @@ from app.application.live.completion import form_state_to_dict, is_complete
 from app.application.live.confirmation import detect_intent
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
+from app.application.live.correction import apply_corrections
 from app.application.live.transcript import SessionTranscript, tag_source_turn
 from app.application.live.recap import (
     build_clarification_request,
     build_confirmation_reprompt,
     build_correction_ack,
+    build_correction_wait,
     build_recap,
     build_service_unavailable,
 )
+from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.repositories import SessionRepo
@@ -52,7 +55,7 @@ from app.application.ports.speech_agent import (
     TextDrivenSession,
     Transcript,
 )
-from app.domain.entities import FormDefinition, FormState, LiveSession
+from app.domain.entities import FieldCorrection, FormDefinition, FormState, LiveSession
 from app.domain.value_objects import Language, SessionStatus
 
 logger = logging.getLogger(__name__)
@@ -93,6 +96,7 @@ class RunLiveDialogue:
         backchannel_text: str = "D'accord…",
         fallback_timeout_s: float = 10.0,
         transcript_factory: Callable[[], SessionTranscript] = SessionTranscript,
+        corrector: FormCorrectorPort | None = None,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -110,10 +114,12 @@ class RunLiveDialogue:
         self._fallback_timeout_s = fallback_timeout_s
         # Dictée de la session, en mémoire seulement (LIVE-15.1) ; vidée à la clôture.
         self._transcript_factory = transcript_factory
+        # Correction finale avant le récap (LIVE-15.2) ; None = récap direct (comportement v1).
+        self._corrector = corrector
 
-    def _metric_incr(self, name: str) -> None:
+    def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
-            self._metrics.incr(name)
+            self._metrics.incr(name, value)
 
     def _metric_observe(self, name: str, value_ms: float) -> None:
         if self._metrics is not None:
@@ -129,6 +135,8 @@ class RunLiveDialogue:
     ) -> None:
         state = FormState()
         transcript = self._transcript_factory()
+        corrections: list[FieldCorrection] = []  # retenues par la correction finale
+        turn_lock = asyncio.Lock()
         turns = {"n": 0}
         flags = {"completed": False, "finalized": False}
         done = asyncio.Event()
@@ -208,7 +216,38 @@ class RunLiveDialogue:
             else:
                 await say(build_confirmation_reprompt(langue))
 
+        async def run_correction() -> None:
+            """Phase « correction » (LIVE-15.2) : relecture de toute la dictée avant le récap.
+
+            Le correcteur propose ; `apply_corrections` décide (un champ confiant n'est
+            modifié que si la dictée le contredit). Échec du correcteur = récap sans correction.
+            """
+            nonlocal state
+            if self._corrector is None:
+                return
+            phase["v"] = "correction"
+            self._metric_incr("corrections_started")
+            await push_context()
+            await say(build_correction_wait(langue))
+            debut = time.perf_counter()
+            try:
+                proposals = await self._corrector.propose(transcript.as_text(), form, state)
+            except Exception as exc:  # noqa: BLE001 — la correction ne doit pas casser le live
+                logger.warning("Correction finale impossible : %s", exc)
+                proposals = []
+            self._metric_observe("correction_latency_ms", (time.perf_counter() - debut) * 1000)
+            state, retenues = apply_corrections(form, state, proposals, transcript.as_text())
+            if retenues:
+                corrections.extend(retenues)
+                self._metric_incr("fields_corrected", len(retenues))
+                await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+
         async def process_user(text: str, *, count_turn: bool = True) -> None:
+            """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
+            async with turn_lock:
+                await _process_user(text, count_turn=count_turn)
+
+        async def _process_user(text: str, *, count_turn: bool = True) -> None:
             """Extrait, émet `form_state`, fait avancer la machine à états.
 
             `count_turn=False` pour une passe **spéculative** (sur partiel stable) : on
@@ -242,8 +281,9 @@ class RunLiveDialogue:
             await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
             self._metric_observe("form_state_latency_ms", (time.perf_counter() - debut) * 1000)
             if is_complete(form, state) and count_turn:
-                # Tous les champs requis sont confiants : on ne clôt PLUS — on passe en
-                # phase récapitulatif et c'est l'utilisateur qui validera vocalement.
+                # Tous les champs requis sont confiants : on ne clôt PLUS — relecture finale
+                # (correction), puis récapitulatif validé vocalement par l'utilisateur.
+                await run_correction()
                 phase["v"] = "recap"
                 self._metric_incr("recaps_started")
                 await push_context()

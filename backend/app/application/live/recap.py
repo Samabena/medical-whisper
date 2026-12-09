@@ -76,6 +76,13 @@ def build_clarification_request(language: Language) -> str:
     return "Alright, tell me what needs to be corrected."
 
 
+def build_correction_wait(language: Language) -> str:
+    """Phrase d'attente pendant la relecture finale de la dictée (LIVE-15.2)."""
+    if language is Language.FR:
+        return "Je relis l'ensemble de la dictée, un instant."
+    return "Let me read through the whole dictation, one moment."
+
+
 def build_service_unavailable(language: Language) -> str:
     """Message de secours parlé quand le LLM (GPU) ne répond plus (LIVE-12.5)."""
     if language is Language.FR:

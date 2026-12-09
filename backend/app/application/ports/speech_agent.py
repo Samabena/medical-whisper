@@ -129,7 +129,7 @@ class ContextAwareSession(Protocol):
 
     À chaque tour, l'orchestrateur pousse l'état courant du formulaire (texte construit
     par `build_dialogue_context`) pour que le LLM sache ce qui est déjà noté et ce qui
-    manque. `phase` (« collecte » ou « recap ») permet à l'agent d'adapter son
+    manque. `phase` (« collecte », « correction » ou « recap ») permet à l'agent d'adapter son
     comportement (ex. le sandwich coupe son auto-réponse en phase récap : le dialogue de
     récapitulatif est piloté par l'orchestrateur). Détection par isinstance, comme
     `TextDrivenSession` ; les agents sans LLM (stub) ne l'implémentent pas.
