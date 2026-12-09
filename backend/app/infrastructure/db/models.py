@@ -81,6 +81,10 @@ class LiveSessionORM(Base):
     statut: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # INNO-19.2 : pseudonyme du médecin + compteurs de session (métadonnées).
+    practitioner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    nb_epellations: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    nb_corrections: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class UsageRecordORM(Base):
@@ -124,5 +128,25 @@ class WebhookDeliveryORM(Base):
     tentatives: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     derniere_erreur: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     prochain_essai: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    maj_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+class PractitionerTermORM(Base):
+    """Lexique propre à chaque médecin (INNO-19.2) : vocabulaire, jamais de nom de personne."""
+
+    __tablename__ = "practitioner_terms"
+    __table_args__ = (
+        UniqueConstraint("account_id", "practitioner_id", "term_norm", name="uq_practitioner_term"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    practitioner_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    term: Mapped[str] = mapped_column(String(120), nullable=False)
+    term_norm: Mapped[str] = mapped_column(String(120), nullable=False)
+    domain: Mapped[str] = mapped_column(String(20), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    statut: Mapped[str] = mapped_column(String(20), nullable=False, default="propose")
+    occurrences: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     maj_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

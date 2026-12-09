@@ -32,6 +32,11 @@ from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
 from app.application.forms.prompt_builder import field_domains
 from app.application.lexicon.phonetic import PhoneticIndex, build_proposal
+from app.application.lexicon.practitioner import (
+    IdentityTermRefused,
+    PractitionerLexicon,
+    identity_values,
+)
 from app.application.live.questions import (
     PendingQuestion,
     QuestionQueue,
@@ -90,7 +95,7 @@ from app.domain.entities import (
     FormState,
     LiveSession,
 )
-from app.domain.value_objects import Confidence, Language, SessionStatus
+from app.domain.value_objects import Confidence, Language, SessionStatus, TermSource
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +148,7 @@ class RunLiveDialogue:
         replay_max_bytes: int = 0,
         replay_turn_bytes: int = 0,
         replay_sample_rate: int = 16_000,
+        practitioner_lexicon: PractitionerLexicon | None = None,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -177,6 +183,8 @@ class RunLiveDialogue:
         self._replay_max_bytes = replay_max_bytes
         self._replay_turn_bytes = replay_turn_bytes
         self._replay_sample_rate = replay_sample_rate  # taux du micro (PCM16 mono du navigateur)
+        # Lexique propre au médecin (INNO-19.2) : épellations et corrections y sont proposées.
+        self._practitioner_lexicon = practitioner_lexicon
 
     def _metric_incr(self, name: str, value: int = 1) -> None:
         if self._metrics is not None:
@@ -235,6 +243,21 @@ class RunLiveDialogue:
         spelling: dict[str, object] = {"st": None, "q": None, "final": False, "n": 0}
         champs = {f.name: f for f in form.fields}
 
+        async def learn(term: str, champ: str, source: TermSource) -> None:
+            """Propose 	erm au lexique du médecin ; jamais un terme d'identité du patient."""
+            if self._practitioner_lexicon is None or not session.practitioner_id or not term:
+                return
+            try:
+                await self._practitioner_lexicon.propose(
+                    session.account_id, session.practitioner_id, term, source=source,
+                    field=champs.get(champ), forbidden_values=identity_values(form, state.values),
+                )
+                self._metric_incr("practitioner_terms_proposed")
+            except IdentityTermRefused:
+                self._metric_incr("practitioner_terms_refused")  # identité du patient : refusé
+            except Exception as exc:  # noqa: BLE001 — le lexique ne casse jamais le live
+                logger.debug("Terme non proposé au lexique du médecin : %s", type(exc).__name__)
+
         def spelling_available() -> bool:
             return self._max_spellings > 0 and int(spelling["n"]) < self._max_spellings
 
@@ -250,6 +273,7 @@ class RunLiveDialogue:
         ) -> None:
             spelling["st"], spelling["q"], spelling["final"] = SpellingState(champ), q, final
             spelling["n"] = int(spelling["n"]) + 1
+            session.nb_epellations += 1  # métadonnée par session et par médecin
             self._metric_incr("spellings_started")
             phase["v"] = "epellation"  # le LLM agent se tait : l'orchestrateur pilote
             await push_context()
@@ -297,6 +321,7 @@ class RunLiveDialogue:
                     {"type": "spelling", "champ": st.field, "etat": "confirme", "mot": valeur}
                 )
                 await leave_spelling()
+                await learn(valeur, st.field, TermSource.EPELLATION)
                 return True
             # Deux essais refusés : le champ reste incertain.
             self._metric_incr("spellings_abandoned")
@@ -506,7 +531,11 @@ class RunLiveDialogue:
             state, retenues = apply_corrections(form, state, proposals, transcript.as_text())
             if retenues:
                 corrections.extend(retenues)
+                session.nb_corrections += len(retenues)
                 self._metric_incr("fields_corrected", len(retenues))
+                for c in retenues:  # orthographe rectifiée : candidate au lexique du médecin
+                    if c.type == "lexique" and isinstance(c.nouvelle, str):
+                        await learn(c.nouvelle, c.champ, TermSource.CORRECTION)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
                 await emit_changes(avant)  # la plateforme reçoit les valeurs corrigées
             return retenues

@@ -6,6 +6,9 @@ import type {
   FormDef,
   KeyCreated,
   Language,
+  PractitionerStats,
+  PractitionerTerm,
+  TermStatus,
   SessionInfo,
   Webhook,
   WebhookDelivery,
@@ -167,4 +170,23 @@ export const webhooksApi = {
     adminFetch(`${wh(accountId)}/test`, { method: "POST" }),
   deliveries: (accountId: number): Promise<WebhookDelivery[]> =>
     adminFetch(`${wh(accountId)}/deliveries`),
+};
+
+// --- Lexique propre à chaque médecin (INNO-19.2) ------------------------------------
+const pt = (accountId: number) => `/admin/api/accounts/${accountId}/practitioner-terms`;
+export const practitionersApi = {
+  domains: (): Promise<string[]> => adminFetch("/admin/api/practitioner-domains"),
+  terms: (accountId: number, statut?: TermStatus): Promise<PractitionerTerm[]> =>
+    adminFetch(statut ? `${pt(accountId)}?statut=${statut}` : pt(accountId)),
+  add: (
+    accountId: number,
+    data: { practitioner_id: string; term: string; domain: string }
+  ): Promise<PractitionerTerm> =>
+    adminFetch(pt(accountId), { method: "POST", body: JSON.stringify(data) }),
+  validate: (accountId: number, id: number): Promise<PractitionerTerm> =>
+    adminFetch(`${pt(accountId)}/${id}/validate`, { method: "POST" }),
+  reject: (accountId: number, id: number): Promise<PractitionerTerm> =>
+    adminFetch(`${pt(accountId)}/${id}/reject`, { method: "POST" }),
+  stats: (accountId: number): Promise<PractitionerStats[]> =>
+    adminFetch(`/admin/api/accounts/${accountId}/practitioners/stats`),
 };

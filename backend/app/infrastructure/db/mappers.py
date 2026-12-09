@@ -8,6 +8,7 @@ from app.domain.entities import (
     FormDefinition,
     FormField,
     LiveSession,
+    PractitionerTerm,
     UsageRecord,
     WebhookDelivery,
     WebhookEndpoint,
@@ -18,6 +19,8 @@ from app.domain.value_objects import (
     FormStatus,
     Language,
     SessionStatus,
+    TermSource,
+    TermStatus,
     WebhookMode,
 )
 from app.infrastructure.db.models import (
@@ -25,6 +28,7 @@ from app.infrastructure.db.models import (
     ApiKeyORM,
     FormDefinitionORM,
     LiveSessionORM,
+    PractitionerTermORM,
     UsageRecordORM,
     WebhookDeliveryORM,
     WebhookEndpointORM,
@@ -123,6 +127,9 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         statut=SessionStatus(o.statut),
         cree_a=o.cree_a,
         expires_at=o.expires_at,
+        practitioner_id=o.practitioner_id,
+        nb_epellations=o.nb_epellations or 0,
+        nb_corrections=o.nb_corrections or 0,
     )
 
 
@@ -186,3 +193,10 @@ def apply_webhook_delivery(o: WebhookDeliveryORM, e: WebhookDelivery) -> Webhook
     o.cree_a = e.cree_a
     o.maj_a = e.maj_a
     return o
+
+def practitioner_term_to_domain(o: PractitionerTermORM) -> PractitionerTerm:
+    return PractitionerTerm(
+        id=o.id, account_id=o.account_id, practitioner_id=o.practitioner_id, term=o.term,
+        domain=o.domain, source=TermSource(o.source), statut=TermStatus(o.statut),
+        occurrences=o.occurrences, cree_a=o.cree_a, maj_a=o.maj_a,
+    )

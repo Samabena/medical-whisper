@@ -21,6 +21,7 @@ from app.application.ports.replay import ReplayGuard
 from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import SpeechAgentPort
+from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.errors import UnauthorizedError
@@ -90,6 +91,7 @@ async def live(
     events: SessionEventsPort | None = Depends(deps.session_events),
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
+    practitioner_lexicon: PractitionerLexicon = Depends(deps.practitioner_lexicon),
 ) -> None:
     # 1) Jeton : signature/expiration + correspondance session + usage unique.
     try:
@@ -129,6 +131,13 @@ async def live(
 
     persona = account.persona_prompt or build_persona(form)
     hotwords = build_hotwords(form)  # lexique du formulaire → biais STT (FORM-4.2)
+    # Lexique propre au médecin (INNO-19.2) : ses termes VALIDÉS passent juste après ceux du
+    # formulaire (hotwords) et rejoignent la recherche phonétique de la session.
+    perso = await practitioner_lexicon.validated_entries(session.account_id, session.practitioner_id)
+    hotwords += [e.term for e in perso if e.term.casefold() not in {h.casefold() for h in hotwords}]
+    index = deps.phonetic_index()
+    if index is not None and perso:
+        index = index.with_extra(perso)
     agent_session = await agent.open(
         persona=persona, voice=account.voice_prompt, language=langue, hotwords=hotwords
     )
@@ -151,7 +160,8 @@ async def live(
         events=events,
         max_questions=config.agent_max_questions,
         max_spellings=config.agent_max_spellings,
-        lexicon=deps.phonetic_index(),
+        lexicon=index,
+        practitioner_lexicon=practitioner_lexicon,
         replay_max_bytes=config.replay_buffer_seconds * config.client_audio_sample_rate * 2,
         replay_turn_bytes=config.replay_turn_seconds * config.client_audio_sample_rate * 2,
         replay_sample_rate=config.client_audio_sample_rate,

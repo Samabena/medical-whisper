@@ -123,6 +123,18 @@ class PhoneticIndex:
                 vus.add(cle)
                 self._entries.append((e, cle[1], phonetic_key(e.term)))
 
+    def with_extra(self, entries: Iterable[LexiconEntry]) -> "PhoneticIndex":
+        """Copie enrichie (lexique propre au médecin) ; l'index partagé n'est pas modifié."""
+        copie = PhoneticIndex([], self.threshold)
+        copie._entries = list(self._entries)
+        deja = {(e.domain, norm) for e, norm, _ in copie._entries}
+        for e in entries:
+            cle = (e.domain, normalize(e.term))
+            if cle[1] and cle not in deja:
+                deja.add(cle)
+                copie._entries.append((e, cle[1], phonetic_key(e.term)))
+        return copie
+
     def __len__(self) -> int:
         return len(self._entries)
 

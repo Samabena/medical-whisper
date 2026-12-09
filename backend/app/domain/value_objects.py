@@ -97,3 +97,24 @@ class LexiconEntry:
     source: str = ""
     code: str = ""
     expansion: str = ""
+
+
+# --- Lexique propre à chaque médecin (INNO-19.2) -----------------------------------------
+class TermSource(str, Enum):
+    """D'où vient un terme du lexique d'un praticien."""
+
+    EPELLATION = "epellation"
+    CORRECTION = "correction"
+    ADMIN = "admin"
+
+
+class TermStatus(str, Enum):
+    """Un terme n'est utilisé qu'une fois VALIDÉ (validation obligatoire)."""
+
+    PROPOSE = "propose"
+    VALIDE = "valide"
+    REJETE = "rejete"
+
+
+# Jamais « noms » : le lexique d'un médecin ne contient aucun nom de personne.
+PRACTITIONER_DOMAINS = ("medicaments", "cim10", "pathologies", "actes", "abreviations")

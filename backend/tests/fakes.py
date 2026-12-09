@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from app.domain.entities import (
+    PractitionerTerm,
     Account,
     ApiKey,
     FormDefinition,
@@ -110,6 +111,18 @@ class InMemorySessionRepo:
         self._items[session.id] = session
         return session
 
+    async def practitioner_stats(self, account_id: int) -> list[dict]:
+        stats: dict[str, dict] = {}
+        for s in self._items.values():
+            if s.account_id != account_id or not s.practitioner_id:
+                continue
+            d = stats.setdefault(s.practitioner_id, {"practitioner_id": s.practitioner_id,
+                                                      "sessions": 0, "epellations": 0, "corrections": 0})
+            d["sessions"] += 1
+            d["epellations"] += s.nb_epellations
+            d["corrections"] += s.nb_corrections
+        return [stats[k] for k in sorted(stats)]
+
 
 class InMemoryUsageRepo:
     def __init__(self) -> None:
@@ -173,3 +186,35 @@ class InMemoryWebhookDeliveryRepo:
     async def list_for_account(self, account_id: int, limit: int = 50) -> list[WebhookDelivery]:
         lignes = [d for d in self._by_event.values() if d.account_id == account_id]
         return [replace(d) for d in sorted(lignes, key=lambda d: d.id or 0, reverse=True)[:limit]]
+
+class InMemoryPractitionerTermRepo:
+    def __init__(self) -> None:
+        self._items: dict[int, PractitionerTerm] = {}
+        self._next = 1
+
+    async def find(self, account_id, practitioner_id, term_norm):
+        from app.application.lexicon.practitioner import normalize_term
+
+        return next((t for t in self._items.values() if t.account_id == account_id
+                     and t.practitioner_id == practitioner_id
+                     and normalize_term(t.term) == term_norm), None)
+
+    async def get(self, account_id, term_id):
+        t = self._items.get(term_id)
+        return t if t is not None and t.account_id == account_id else None
+
+    async def add(self, term):
+        term.id = self._next
+        self._next += 1
+        self._items[term.id] = term
+        return term
+
+    async def update(self, term):
+        self._items[term.id] = term
+        return term
+
+    async def list(self, account_id, practitioner_id=None, statut=None, limit=200):
+        res = [t for t in self._items.values() if t.account_id == account_id
+               and (practitioner_id is None or t.practitioner_id == practitioner_id)
+               and (statut is None or t.statut.value == statut)]
+        return sorted(res, key=lambda t: t.maj_a, reverse=True)[:limit]

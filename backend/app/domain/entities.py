@@ -6,6 +6,7 @@ Dataclasses pures (stdlib uniquement). Les invariants métier sont validés dans
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -18,13 +19,32 @@ from app.domain.value_objects import (
     FieldType,
     FormStatus,
     Language,
+    PRACTITIONER_DOMAINS,
     SessionStatus,
+    TermSource,
+    TermStatus,
     WebhookMode,
 )
 
 
 def _now() -> datetime:
     return datetime.now(tz=timezone.utc)
+
+
+_PSEUDONYME = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+
+def validate_practitioner_id(value: str) -> None:
+    """Le médecin est désigné par un PSEUDONYME opaque fourni par la plateforme (INNO-19.2).
+
+    Refusé : vide, trop long, caractères hors `[A-Za-z0-9_.:-]` (donc aucun e-mail, aucun espace
+    de « Prénom Nom »), ou suite de 8 chiffres et plus (numéro de téléphone, d'ordre…).
+    """
+    if not _PSEUDONYME.match(value or "") or re.fullmatch(r"[\d.:+-]{8,}", value):
+        raise ValidationError(
+            "practitioner_id doit être un pseudonyme opaque (lettres, chiffres, _ . : -), "
+            "jamais un nom, un e-mail ni un numéro."
+        )
 
 
 @dataclass
@@ -114,6 +134,15 @@ class LiveSession:
     statut: SessionStatus = SessionStatus.PENDING
     cree_a: datetime = field(default_factory=_now)
     expires_at: datetime | None = None
+    # Pseudonyme du médecin fourni par la plateforme (INNO-19.2) : jamais un nom ni un e-mail.
+    practitioner_id: str | None = None
+    # Compteurs de la session (métadonnées, aucune valeur clinique) : par session et par médecin.
+    nb_epellations: int = 0
+    nb_corrections: int = 0
+
+    def __post_init__(self) -> None:
+        if self.practitioner_id is not None:
+            validate_practitioner_id(self.practitioner_id)
 
 
 @dataclass
@@ -211,3 +240,34 @@ class WebhookDelivery:
     id: int | None = None
     cree_a: datetime = field(default_factory=_now)
     maj_a: datetime = field(default_factory=_now)
+
+
+@dataclass
+class PractitionerTerm:
+    """Terme du lexique propre à un médecin (INNO-19.2) : vocabulaire, jamais une personne.
+
+    Proposé par une épellation confirmée ou une correction finale, ou saisi par l'admin ;
+    utilisé seulement une fois VALIDÉ. Le domaine « noms » est interdit par construction.
+    """
+
+    account_id: int
+    practitioner_id: str
+    term: str
+    domain: str
+    source: TermSource
+    statut: TermStatus = TermStatus.PROPOSE
+    occurrences: int = 1
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+    maj_a: datetime = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        validate_practitioner_id(self.practitioner_id)
+        self.term = (self.term or "").strip()
+        if not self.term or len(self.term) > 120:
+            raise ValidationError("Un terme du lexique fait de 1 à 120 caractères.")
+        if self.domain not in PRACTITIONER_DOMAINS:
+            raise ValidationError(
+                f"Domaine {self.domain!r} refusé : le lexique d'un médecin n'accepte que "
+                f"{', '.join(PRACTITIONER_DOMAINS)} (jamais de noms de personnes)."
+            )

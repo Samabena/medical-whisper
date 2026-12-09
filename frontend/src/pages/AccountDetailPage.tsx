@@ -5,6 +5,7 @@ import type { Account, ApiKey, Language } from "../api/types";
 import { Badge, Button, Card, CardHeader, Field, Loading, PageHeader } from "../components/ui";
 import { IconArrowLeft, IconCopy, IconForm, IconKey, IconPlus, IconTrash } from "../components/Icons";
 import { useToast } from "../components/Toast";
+import { PractitionerLexiconCard } from "../components/PractitionerLexiconCard";
 import { WebhookCard } from "../components/WebhookCard";
 
 export function AccountDetailPage() {
@@ -128,6 +129,8 @@ export function AccountDetailPage() {
       </Card>
 
       <WebhookCard accountId={accountId} />
+
+      <PractitionerLexiconCard accountId={accountId} />
     </div>
   );
 }

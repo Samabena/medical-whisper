@@ -83,3 +83,25 @@ export interface WebhookDelivery {
   cree_a: string;
   maj_a: string;
 }
+
+// --- Lexique propre à chaque médecin (INNO-19.2) --------------------------------------
+export type TermStatus = "propose" | "valide" | "rejete";
+
+export interface PractitionerTerm {
+  id: number;
+  practitioner_id: string;
+  term: string;
+  domain: string;
+  source: "epellation" | "correction" | "admin";
+  statut: TermStatus;
+  occurrences: number;
+  cree_a: string;
+  maj_a: string;
+}
+
+export interface PractitionerStats {
+  practitioner_id: string;
+  sessions: number;
+  epellations: number;
+  corrections: number;
+}

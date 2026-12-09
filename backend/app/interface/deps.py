@@ -27,11 +27,13 @@ from app.application.ports.repositories import (
     AccountRepo,
     ApiKeyRepo,
     FormRepo,
+    PractitionerTermRepo,
     SessionRepo,
     UsageRepo,
     WebhookDeliveryRepo,
     WebhookEndpointRepo,
 )
+from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.security import KeyHasher, SecretCipher
 from app.application.ports.webhooks import (
@@ -48,6 +50,7 @@ from app.infrastructure.db.repositories import (
     SqlAccountRepo,
     SqlApiKeyRepo,
     SqlFormRepo,
+    SqlPractitionerTermRepo,
     SqlSessionRepo,
     SqlUsageRepo,
     SqlWebhookDeliveryRepo,
@@ -227,6 +230,17 @@ def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> Webhoo
 
 def webhook_delivery_repo(session: AsyncSession = Depends(db_session)) -> WebhookDeliveryRepo:
     return SqlWebhookDeliveryRepo(session)
+
+
+def practitioner_term_repo(session: AsyncSession = Depends(db_session)) -> PractitionerTermRepo:
+    return SqlPractitionerTermRepo(session)
+
+
+def practitioner_lexicon(
+    repo: PractitionerTermRepo = Depends(practitioner_term_repo),
+) -> PractitionerLexicon:
+    """Lexique propre à chaque médecin (INNO-19.2)."""
+    return PractitionerLexicon(repo)
 
 
 def session_events(
