@@ -28,7 +28,11 @@ class Settings(BaseSettings):
     # sandwich    : v3, compose STT (stt_backend) + agent LLM + TTS (tts_backend).
     # stub        : agent vocal scripté, AUCUN GPU requis (dev).
     # llm         : agent conversationnel texte seul (Ollama), dev sans STT/TTS.
-    speech_agent: Literal["stub", "llm", "sandwich"] = "stub"
+    # omni        : EPIC 14, Silero VAD → Qwen3-Omni (transcription + réponse, llama-server)
+    #               → TTS. Plus de STT streaming ; LLM_URL obligatoire.
+    speech_agent: Literal["stub", "llm", "sandwich", "omni"] = "stub"
+    # omni : joindre l'audio de la phrase à la requête de réponse (VOX-14.4).
+    omni_attach_audio: bool = True
 
     # --- STT : reconnaissance vocale streaming (v3) -----------------------
     # stub        : transcripts scriptés déterministes (dev sans GPU/réseau).

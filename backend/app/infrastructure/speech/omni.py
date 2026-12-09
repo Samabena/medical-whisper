@@ -1,0 +1,254 @@
+"""Agent vocal **Omni** (VOX-14.5) — Silero VAD → Qwen3-Omni (transcription + réponse) → Piper.
+
+Remplace le STT en streaming (WhisperLive) par deux briques :
+- le **VAD du backend** (`VadPort`, Silero) découpe le flux micro en phrases ;
+- **Qwen3-Omni** (`UtteranceTranscriberPort`) transcrit chaque phrase terminée, avec le
+  lexique du formulaire dans la consigne (il n'a pas de hotwords).
+
+`OmniSttSession` expose ce couple comme un `SttSession` ordinaire (`SttEndpoint` puis
+`SttFinal`), si bien que `OmniSpeechSession` réutilise tout le sandwich (TTS par phrase,
+récap imposé, contexte du formulaire, panne du GPU) : l'orchestrateur et le domaine ne
+changent pas. Seule différence côté réponse : l'audio de la phrase est joint à la requête
+de l'agent (VOX-14.4).
+
+Latence : dès la **pause courte** (`ShortSilence`, ≈ 250 ms), la transcription démarre en
+spéculatif ; si la parole reprend (`SpeechResumed`) elle est annulée, sinon son résultat
+est repris tel quel à la fin de phrase (≈ 900 ms) — l'audio est alors identique.
+
+Pas de transcript partiel pendant que le médecin parle : le texte arrive phrase par phrase.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from typing import Callable
+
+from app.application.forms.prompt_builder import (
+    build_spelling_transcription_prompt,
+    build_transcription_instruction,
+)
+from app.application.ports.llm import LlmError, LlmUnavailableError
+from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint, Transcript
+from app.application.ports.stt import SttEndpoint, SttEvent, SttFinal, UtteranceTranscriberPort
+from app.application.ports.tts import TtsPort
+from app.application.ports.vad import (
+    ShortSilence,
+    SpeechEnd,
+    SpeechResumed,
+    VadEvent,
+    VadPort,
+    VadSession,
+)
+from app.domain.value_objects import Language
+from app.infrastructure.audio.resample import Resampler
+from app.infrastructure.speech.sandwich import ReplyFactory, SandwichSpeechSession
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class UtteranceFinal(SttFinal):
+    """Final d'une phrase découpée par le VAD, avec son audio (joint à la réponse d'Omni)."""
+
+    audio: bytes = b""
+
+
+class _Panne:
+    """Marqueur interne : le GPU ne répond plus (remonté par `events()`)."""
+
+    def __init__(self, exc: LlmUnavailableError) -> None:
+        self.exc = exc
+
+
+class OmniSttSession:
+    """`SttSession` : VAD Silero + transcription d'une phrase complète par Omni."""
+
+    def __init__(
+        self,
+        *,
+        vad: VadSession,
+        transcriber: UtteranceTranscriberPort,
+        prompt: str,
+        spelling_prompt: str,
+        input_rate: int = 16_000,
+        silence_ms: int = 900,
+        spelling_silence_ms: int = 1500,
+    ) -> None:
+        self._vad = vad
+        self._transcriber = transcriber
+        self._prompt = prompt
+        self._spelling_prompt = spelling_prompt
+        self._spelling = False
+        self._silence_ms = silence_ms
+        self._spelling_silence_ms = spelling_silence_ms
+        self._resampler = Resampler(input_rate)
+        self._out: asyncio.Queue[SttEvent | _Panne | None] = asyncio.Queue()
+        # Phrases à transcrire, chacune avec la spéculation lancée à sa pause courte.
+        self._phrases: asyncio.Queue[tuple[bytes, asyncio.Task[str] | None]] = asyncio.Queue()
+        self._spec: tuple[bytes, asyncio.Task[str]] | None = None  # (audio, transcription)
+        self._closed = False
+        self._worker = asyncio.create_task(self._transcrire_en_ordre())
+
+    # --- Consigne ---------------------------------------------------------------
+    def _consigne(self) -> str:
+        return self._spelling_prompt if self._spelling else self._prompt
+
+    async def set_spelling_mode(self, on: bool) -> None:
+        """Épellation : consigne « lettres seulement » et pauses plus longues entre lettres."""
+        self._spelling = on
+        self._vad.set_silence_ms(self._spelling_silence_ms if on else self._silence_ms)
+        self._annuler_spec()  # une spéculation lancée avec l'autre consigne ne vaut plus
+
+    # --- Interface SttSession --------------------------------------------------
+    async def send_audio(self, frame: bytes) -> None:
+        if self._closed:
+            return
+        self._traiter(self._vad.process(self._resampler.convert(frame)))
+
+    async def end_turn(self) -> None:
+        events = self._vad.flush()
+        self._traiter(events)
+        if not any(isinstance(e, SpeechEnd) for e in events):
+            await self._out.put(SttEndpoint())  # fin de tour sans phrase en cours
+
+    async def events(self):
+        while True:
+            ev = await self._out.get()
+            if ev is None:
+                return
+            if isinstance(ev, _Panne):
+                raise ev.exc
+            yield ev
+
+    async def close(self) -> None:
+        self._closed = True
+        self._annuler_spec()
+        while not self._phrases.empty():  # phrases en attente : leurs spéculations aussi
+            _, spec = self._phrases.get_nowait()
+            if spec is not None:
+                spec.cancel()
+        if not self._worker.done():
+            self._worker.cancel()
+        await asyncio.gather(self._worker, return_exceptions=True)
+        await self._out.put(None)
+
+    # --- Événements du VAD -----------------------------------------------------
+    def _traiter(self, events: list[VadEvent]) -> None:
+        for ev in events:
+            if isinstance(ev, ShortSilence):
+                self._annuler_spec()
+                self._spec = (ev.audio, asyncio.create_task(self._transcrire(ev.audio)))
+            elif isinstance(ev, SpeechResumed):
+                self._annuler_spec()
+            elif isinstance(ev, SpeechEnd):
+                spec, self._spec = self._spec, None
+                tache = None
+                if spec is not None:
+                    if spec[0] == ev.audio:
+                        tache = spec[1]  # pas de parole depuis la pause : même audio
+                    else:
+                        spec[1].cancel()
+                self._phrases.put_nowait((ev.audio, tache))
+
+    def _annuler_spec(self) -> None:
+        if self._spec is not None:
+            self._spec[1].cancel()
+            self._spec = None
+
+    async def _transcrire(self, audio: bytes) -> str:
+        return await self._transcriber.transcribe(audio, prompt=self._consigne())
+
+    async def _transcrire_en_ordre(self) -> None:
+        """Une phrase à la fois, dans l'ordre : endpoint puis final."""
+        while True:
+            audio, spec = await self._phrases.get()
+            await self._out.put(SttEndpoint())
+            try:
+                if spec is not None and not spec.cancelled():
+                    texte = await spec  # transcription spéculative reprise telle quelle
+                else:
+                    texte = await self._transcrire(audio)
+            except asyncio.CancelledError:
+                if self._closed:
+                    raise
+                continue
+            except LlmUnavailableError as exc:
+                await self._out.put(_Panne(exc))
+                return
+            except LlmError as exc:  # requête refusée : la phrase est perdue, pas la session
+                logger.warning("Transcription Omni en échec : %s", exc)
+                continue
+            if texte.strip():
+                await self._out.put(UtteranceFinal(texte.strip(), audio=audio))
+
+
+class OmniSpeechSession(SandwichSpeechSession):
+    """Session sandwich dont le STT est `OmniSttSession` ; la réponse reçoit l'audio."""
+
+    async def _pump_stt(self) -> None:
+        try:
+            async for ev in self.stt.events():
+                if isinstance(ev, SttEndpoint):
+                    await self._out.put(SpeechEndpoint())
+                elif isinstance(ev, SttFinal) and ev.text.strip():
+                    await self._out.put(Transcript(ev.text, "user", is_final=True))
+                    # Hors collecte (correction, récap, épellation), l'orchestrateur pilote.
+                    if self._phase == "collecte":
+                        audio = ev.audio if isinstance(ev, UtteranceFinal) else None
+                        await self._dire(self.reply.reply(ev.text, audio=audio))
+        except asyncio.CancelledError:
+            raise
+        except LlmUnavailableError as exc:
+            logger.warning("Omni indisponible (transcription) : %s", exc)
+            await self._out.put(SpeechError(str(exc), code=LLM_UNAVAILABLE))
+        except Exception as exc:  # noqa: BLE001
+            await self._out.put(SpeechError(str(exc)))
+        finally:
+            await self._out.put(None)
+
+
+TermsFn = Callable[[list[str]], list[str]]
+
+
+@dataclass
+class OmniSpeechAgent:
+    """Fabrique d'agents Omni : VAD + transcripteur Omni + TTS + fabrique de réponses."""
+
+    vad: VadPort
+    transcriber: UtteranceTranscriberPort
+    tts: TtsPort
+    reply_factory: ReplyFactory
+    input_rate: int = 16_000
+    silence_ms: int = 900
+    spelling_silence_ms: int = 1500
+    clause_min_chars: int = 60
+    # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
+    terms: TermsFn = field(default=lambda mots: mots)
+
+    async def open(
+        self,
+        *,
+        persona: str,
+        voice: str,
+        language: Language,
+        hotwords: list[str] | None = None,
+    ) -> OmniSpeechSession:
+        stt = OmniSttSession(
+            vad=self.vad.open(),
+            transcriber=self.transcriber,
+            prompt=build_transcription_instruction(language, self.terms(list(hotwords or []))),
+            spelling_prompt=build_spelling_transcription_prompt(language),
+            input_rate=self.input_rate,
+            silence_ms=self.silence_ms,
+            spelling_silence_ms=self.spelling_silence_ms,
+        )
+        return OmniSpeechSession(
+            stt=stt,
+            tts=self.tts,
+            reply=self.reply_factory(persona, language),
+            voice=voice,
+            language=language,
+            clause_min_chars=self.clause_min_chars,
+        )

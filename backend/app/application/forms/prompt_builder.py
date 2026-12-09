@@ -264,6 +264,14 @@ def build_transcription_prompt(
         termes = select_lexicon_terms(form, entries, max(0, budget - socle - 30))
     else:
         termes = terms if terms is not None else build_hotwords(form)
+    return build_transcription_instruction(langue, termes)
+
+
+def build_transcription_instruction(langue: Language, termes: Sequence[str]) -> str:
+    """Consigne de transcription à partir de la langue et d'une liste de termes déjà choisie.
+
+    Utilisée telle quelle par l'agent Omni (VOX-14.5), qui reçoit les termes du formulaire
+    (hotwords) sans le formulaire lui-même."""
     liste = ", ".join(t for t in termes if t.strip())
     if langue is Language.FR:
         consigne = (
