@@ -12,11 +12,14 @@ from uuid import uuid4
 
 from app.domain.errors import ValidationError
 from app.domain.value_objects import (
+    WEBHOOK_EVENTS_CONFIGURABLES,
     Confidence,
+    DeliveryStatus,
     FieldType,
     FormStatus,
     Language,
     SessionStatus,
+    WebhookMode,
 )
 
 
@@ -156,3 +159,55 @@ class FormState:
     """État courant d'un formulaire en cours de remplissage (EPIC 8)."""
 
     values: dict[str, FieldValue] = field(default_factory=dict)
+
+
+@dataclass
+class WebhookEndpoint:
+    """URL de webhook déclarée par un compte (EPIC 16) : un point de livraison par compte.
+
+    Le secret de signature ne peut pas être haché (il sert à signer) : il est stocké
+    CHIFFRÉ (`secret_chiffre`) ; `secret_precedent_chiffre` reste valide pendant une
+    rotation, le temps que la plateforme bascule, puis il est retiré.
+    """
+
+    account_id: int
+    url: str
+    secret_chiffre: str
+    events: list[str] = field(default_factory=lambda: ["session.completed", "session.incomplete"])
+    mode: WebhookMode = WebhookMode.LEGER
+    actif: bool = True
+    secret_precedent_chiffre: str | None = None
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        if not self.url.lower().startswith("https://"):
+            raise ValidationError("L'URL du webhook doit être en HTTPS.")
+        inconnus = [e for e in self.events if e not in WEBHOOK_EVENTS_CONFIGURABLES]
+        if inconnus:
+            raise ValidationError(f"Événements inconnus : {', '.join(inconnus)}.")
+        if "form.updated" in self.events and self.mode is not WebhookMode.COMPLET:
+            raise ValidationError(
+                "form.updated contient des valeurs du formulaire : il exige le mode complet."
+            )
+
+    def wants(self, event_type: str) -> bool:
+        """Le compte veut-il cet événement ? (`webhook.test` est toujours accepté.)"""
+        return self.actif and (event_type == "webhook.test" or event_type in self.events)
+
+
+@dataclass
+class WebhookDelivery:
+    """Journal d'une livraison de webhook — métadonnées seulement, JAMAIS de donnée clinique."""
+
+    event_id: str
+    account_id: int
+    event_type: str
+    session_id: str | None = None
+    statut: DeliveryStatus = DeliveryStatus.PENDING
+    tentatives: int = 0
+    derniere_erreur: str = ""  # ex. « HTTP 503 », « délai dépassé » — jamais le corps
+    prochain_essai: datetime | None = None
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+    maj_a: datetime = field(default_factory=_now)

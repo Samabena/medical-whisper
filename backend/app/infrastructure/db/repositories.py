@@ -14,6 +14,8 @@ from app.domain.entities import (
     FormDefinition,
     LiveSession,
     UsageRecord,
+    WebhookDelivery,
+    WebhookEndpoint,
 )
 from app.infrastructure.db import mappers as m
 from app.infrastructure.db.models import (
@@ -22,6 +24,8 @@ from app.infrastructure.db.models import (
     FormDefinitionORM,
     LiveSessionORM,
     UsageRecordORM,
+    WebhookDeliveryORM,
+    WebhookEndpointORM,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -193,3 +197,73 @@ class SqlUsageRepo:
             .group_by(UsageRecordORM.endpoint)
         )
         return {endpoint: total for endpoint, total in res.all()}
+
+
+class SqlWebhookEndpointRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def _orm_for(self, account_id: int) -> WebhookEndpointORM | None:
+        res = await self._s.execute(
+            select(WebhookEndpointORM).where(WebhookEndpointORM.account_id == account_id)
+        )
+        return res.scalar_one_or_none()
+
+    async def get_for_account(self, account_id: int) -> WebhookEndpoint | None:
+        orm = await self._orm_for(account_id)
+        return m.webhook_endpoint_to_domain(orm) if orm else None
+
+    async def save(self, endpoint: WebhookEndpoint) -> WebhookEndpoint:
+        """Crée ou remplace le webhook du compte (un seul par compte)."""
+        orm = await self._orm_for(endpoint.account_id) or WebhookEndpointORM()
+        m.apply_webhook_endpoint(orm, endpoint)
+        self._s.add(orm)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_endpoint_to_domain(orm)
+
+    async def delete_for_account(self, account_id: int) -> None:
+        orm = await self._orm_for(account_id)
+        if orm is not None:
+            await self._s.delete(orm)
+            await self._s.commit()
+
+
+class SqlWebhookDeliveryRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def add(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        orm = m.apply_webhook_delivery(WebhookDeliveryORM(), delivery)
+        self._s.add(orm)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_delivery_to_domain(orm)
+
+    async def get_by_event_id(self, event_id: str) -> WebhookDelivery | None:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM).where(WebhookDeliveryORM.event_id == event_id)
+        )
+        orm = res.scalar_one_or_none()
+        return m.webhook_delivery_to_domain(orm) if orm else None
+
+    async def update(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM).where(WebhookDeliveryORM.event_id == delivery.event_id)
+        )
+        orm = res.scalar_one_or_none()
+        if orm is None:
+            raise ValueError(f"Livraison {delivery.event_id} introuvable.")
+        m.apply_webhook_delivery(orm, delivery)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.webhook_delivery_to_domain(orm)
+
+    async def list_for_account(self, account_id: int, limit: int = 50) -> list[WebhookDelivery]:
+        res = await self._s.execute(
+            select(WebhookDeliveryORM)
+            .where(WebhookDeliveryORM.account_id == account_id)
+            .order_by(WebhookDeliveryORM.id.desc())
+            .limit(limit)
+        )
+        return [m.webhook_delivery_to_domain(o) for o in res.scalars().all()]

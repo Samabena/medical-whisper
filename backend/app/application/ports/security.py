@@ -16,3 +16,14 @@ class PasswordHasher(Protocol):
 
     def hash(self, password: str) -> str: ...
     def verify(self, hashed: str, password: str) -> bool: ...
+
+
+class SecretCipher(Protocol):
+    """Chiffrement réversible d'un secret stocké (secret de webhook, EPIC 16).
+
+    Contrairement aux clés d'API (hachées), un secret de signature doit être relu pour
+    signer : il est chiffré avec une clé fournie par l'environnement.
+    """
+
+    def encrypt(self, plain: str) -> str: ...
+    def decrypt(self, token: str) -> str: ...

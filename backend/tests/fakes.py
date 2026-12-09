@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from app.domain.entities import Account, ApiKey, FormDefinition, LiveSession, UsageRecord
+from app.domain.entities import (
+    Account,
+    ApiKey,
+    FormDefinition,
+    LiveSession,
+    UsageRecord,
+    WebhookDelivery,
+    WebhookEndpoint,
+)
 
 
 class InMemoryAccountRepo:
@@ -118,3 +126,50 @@ class InMemoryUsageRepo:
             if u.account_id == account_id:
                 compteur[u.endpoint] = compteur.get(u.endpoint, 0) + 1
         return compteur
+
+
+class InMemoryWebhookEndpointRepo:
+    def __init__(self) -> None:
+        self._by_account: dict[int, WebhookEndpoint] = {}
+        self._next = 1
+
+    async def get_for_account(self, account_id: int) -> WebhookEndpoint | None:
+        e = self._by_account.get(account_id)
+        return replace(e) if e else None
+
+    async def save(self, endpoint: WebhookEndpoint) -> WebhookEndpoint:
+        existant = self._by_account.get(endpoint.account_id)
+        stocke = replace(endpoint, id=existant.id if existant else self._next)
+        if existant is None:
+            self._next += 1
+        self._by_account[endpoint.account_id] = stocke
+        return replace(stocke)
+
+    async def delete_for_account(self, account_id: int) -> None:
+        self._by_account.pop(account_id, None)
+
+
+class InMemoryWebhookDeliveryRepo:
+    def __init__(self) -> None:
+        self._by_event: dict[str, WebhookDelivery] = {}
+        self._next = 1
+
+    async def add(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        stocke = replace(delivery, id=self._next)
+        self._next += 1
+        self._by_event[delivery.event_id] = stocke
+        return replace(stocke)
+
+    async def get_by_event_id(self, event_id: str) -> WebhookDelivery | None:
+        d = self._by_event.get(event_id)
+        return replace(d) if d else None
+
+    async def update(self, delivery: WebhookDelivery) -> WebhookDelivery:
+        if delivery.event_id not in self._by_event:
+            raise ValueError(delivery.event_id)
+        self._by_event[delivery.event_id] = replace(delivery)
+        return replace(delivery)
+
+    async def list_for_account(self, account_id: int, limit: int = 50) -> list[WebhookDelivery]:
+        lignes = [d for d in self._by_event.values() if d.account_id == account_id]
+        return [replace(d) for d in sorted(lignes, key=lambda d: d.id or 0, reverse=True)[:limit]]

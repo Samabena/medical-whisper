@@ -47,3 +47,29 @@ class SessionStatus(str, Enum):
     COMPLETED = "completed"  # formulaire requis complété
     EXPIRED = "expired"      # jeton/TTL dépassé
     CLOSED = "closed"        # fermée (déconnexion / abandon)
+
+
+class WebhookMode(str, Enum):
+    """Contenu des webhooks d'un compte (EPIC 16).
+
+    LEGER (défaut) : identifiants et statut seulement, la plateforme vient chercher le
+    résultat avec sa clé d'API — aucune donnée clinique dans la file de réessais.
+    COMPLET : les valeurs du formulaire voyagent dans le webhook (seul mode de `form.updated`).
+    """
+
+    LEGER = "leger"
+    COMPLET = "complet"
+
+
+class DeliveryStatus(str, Enum):
+    """État d'une livraison de webhook."""
+
+    PENDING = "pending"        # en attente (premier envoi ou réessai programmé)
+    DELIVERED = "delivered"    # réponse 2xx reçue
+    ABANDONED = "abandoned"    # réessais épuisés, signalé dans l'admin
+    SUPERSEDED = "superseded"  # form.updated remplacé par un état plus récent
+
+
+# Événements webhook (EPIC 16). `form.updated` n'existe qu'en mode COMPLET.
+WEBHOOK_EVENTS = ("form.updated", "session.completed", "session.incomplete", "webhook.test")
+WEBHOOK_EVENTS_CONFIGURABLES = ("form.updated", "session.completed", "session.incomplete")

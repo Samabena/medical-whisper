@@ -9,14 +9,25 @@ from app.domain.entities import (
     FormField,
     LiveSession,
     UsageRecord,
+    WebhookDelivery,
+    WebhookEndpoint,
 )
-from app.domain.value_objects import FieldType, FormStatus, Language, SessionStatus
+from app.domain.value_objects import (
+    DeliveryStatus,
+    FieldType,
+    FormStatus,
+    Language,
+    SessionStatus,
+    WebhookMode,
+)
 from app.infrastructure.db.models import (
     AccountORM,
     ApiKeyORM,
     FormDefinitionORM,
     LiveSessionORM,
     UsageRecordORM,
+    WebhookDeliveryORM,
+    WebhookEndpointORM,
 )
 
 
@@ -119,3 +130,59 @@ def usage_to_domain(o: UsageRecordORM) -> UsageRecord:
     return UsageRecord(
         id=o.id, account_id=o.account_id, endpoint=o.endpoint, horodatage=o.horodatage
     )
+
+
+def webhook_endpoint_to_domain(o: WebhookEndpointORM) -> WebhookEndpoint:
+    return WebhookEndpoint(
+        id=o.id,
+        account_id=o.account_id,
+        url=o.url,
+        secret_chiffre=o.secret_chiffre,
+        secret_precedent_chiffre=o.secret_precedent_chiffre,
+        events=list(o.events or []),
+        mode=WebhookMode(o.mode),
+        actif=o.actif,
+        cree_a=o.cree_a,
+    )
+
+
+def apply_webhook_endpoint(o: WebhookEndpointORM, e: WebhookEndpoint) -> WebhookEndpointORM:
+    o.account_id = e.account_id
+    o.url = e.url
+    o.secret_chiffre = e.secret_chiffre
+    o.secret_precedent_chiffre = e.secret_precedent_chiffre
+    o.events = list(e.events)
+    o.mode = e.mode.value
+    o.actif = e.actif
+    o.cree_a = e.cree_a
+    return o
+
+
+def webhook_delivery_to_domain(o: WebhookDeliveryORM) -> WebhookDelivery:
+    return WebhookDelivery(
+        id=o.id,
+        event_id=o.event_id,
+        account_id=o.account_id,
+        event_type=o.event_type,
+        session_id=o.session_id,
+        statut=DeliveryStatus(o.statut),
+        tentatives=o.tentatives,
+        derniere_erreur=o.derniere_erreur,
+        prochain_essai=o.prochain_essai,
+        cree_a=o.cree_a,
+        maj_a=o.maj_a,
+    )
+
+
+def apply_webhook_delivery(o: WebhookDeliveryORM, e: WebhookDelivery) -> WebhookDeliveryORM:
+    o.event_id = e.event_id
+    o.account_id = e.account_id
+    o.event_type = e.event_type
+    o.session_id = e.session_id
+    o.statut = e.statut.value
+    o.tentatives = e.tentatives
+    o.derniere_erreur = e.derniere_erreur[:255]
+    o.prochain_essai = e.prochain_essai
+    o.cree_a = e.cree_a
+    o.maj_a = e.maj_a
+    return o
