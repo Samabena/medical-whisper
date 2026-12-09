@@ -70,11 +70,17 @@ class AgentTurnEnd:
     """L'agent a fini de parler — le client peut reprendre la parole."""
 
 
+# Code d'erreur : le LLM (GPU) ne répond plus. L'orchestrateur prévient l'utilisateur par un
+# message parlé et clôt la session en « incomplet » au lieu de couper net (LIVE-12.5).
+LLM_UNAVAILABLE = "llm_unavailable"
+
+
 @dataclass(frozen=True)
 class SpeechError:
-    """Erreur côté modèle."""
+    """Erreur côté modèle. `code` qualifie les erreurs gérées (ex. `LLM_UNAVAILABLE`)."""
 
     message: str
+    code: str = ""
 
 
 # Événements émis par le modèle vers le client.

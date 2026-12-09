@@ -25,7 +25,9 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 from app.application.live.segmenter import aiter_sentences
+from app.application.ports.llm import LlmUnavailableError
 from app.application.ports.speech_agent import (
+    LLM_UNAVAILABLE,
     AgentTurnEnd,
     AudioChunk,
     SpeechEndpoint,
@@ -86,24 +88,33 @@ class SandwichSpeechSession:
         (plusieurs `AudioChunk` par phrase) → premier son plus tôt et lecture gapless côté
         navigateur. La segmentation fine (clauses) réduit encore la latence du 1er son."""
         async with self._reply_lock:
-            async for phrase in aiter_sentences(source, clause_min_chars=self.clause_min_chars):
-                if self._closed:
-                    return
-                parle = clean_for_tts(phrase)  # texte « parlable » (sans @, #, *, émojis…)
-                if not parle:
-                    continue  # phrase = uniquement des symboles : rien à dire
-                await self._out.put(Transcript(parle, "agent", is_final=False))
-                try:
-                    async for pcm in self.tts.stream(parle, self.voice):
-                        if self._closed:
-                            return
-                        if pcm:
-                            await self._out.put(AudioChunk(pcm))
-                except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
-                    # %r expose le TYPE même quand str(exc) est vide (ex. NotImplementedError
-                    # de create_subprocess_exec sous SelectorEventLoop : uvicorn --reload sur Windows).
-                    logger.warning("TTS en échec : %r", exc)
-                    continue
+            try:
+                async for phrase in aiter_sentences(
+                    source, clause_min_chars=self.clause_min_chars
+                ):
+                    if self._closed:
+                        return
+                    parle = clean_for_tts(phrase)  # texte « parlable » (sans @, #, *, émojis…)
+                    if not parle:
+                        continue  # phrase = uniquement des symboles : rien à dire
+                    await self._out.put(Transcript(parle, "agent", is_final=False))
+                    try:
+                        async for pcm in self.tts.stream(parle, self.voice):
+                            if self._closed:
+                                return
+                            if pcm:
+                                await self._out.put(AudioChunk(pcm))
+                    except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
+                        # %r expose le TYPE même quand str(exc) est vide (ex. NotImplementedError
+                        # de create_subprocess_exec sous SelectorEventLoop : uvicorn --reload).
+                        logger.warning("TTS en échec : %r", exc)
+                        continue
+            except LlmUnavailableError as exc:
+                # GPU injoignable : on le signale (l'orchestrateur prévient l'utilisateur et
+                # clôt la session) ; le relais STT/TTS reste vivant pour le message de secours.
+                logger.warning("LLM indisponible : %s", exc)
+                await self._out.put(SpeechError(str(exc), code=LLM_UNAVAILABLE))
+                return
             await self._out.put(AgentTurnEnd())
 
     async def _pump_stt(self) -> None:

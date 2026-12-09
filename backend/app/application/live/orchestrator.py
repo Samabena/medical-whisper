@@ -31,12 +31,14 @@ from app.application.live.recap import (
     build_confirmation_reprompt,
     build_correction_ack,
     build_recap,
+    build_service_unavailable,
 )
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.repositories import SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import (
+    LLM_UNAVAILABLE,
     AgentTurnEnd,
     AudioChunk,
     Backchannel,
@@ -87,6 +89,7 @@ class RunLiveDialogue:
         barge_in_min_frames: int = 3,
         backchannel: bool = False,
         backchannel_text: str = "D'accord…",
+        fallback_timeout_s: float = 10.0,
     ) -> None:
         self._extractor = extractor
         self._results = results
@@ -100,6 +103,8 @@ class RunLiveDialogue:
         self._barge_in_min_frames = barge_in_min_frames
         self._backchannel_on = backchannel
         self._backchannel_text = backchannel_text
+        # Délai max pour prononcer le message de secours avant clôture (LIVE-12.5).
+        self._fallback_timeout_s = fallback_timeout_s
 
     def _metric_incr(self, name: str) -> None:
         if self._metrics is not None:
@@ -133,6 +138,10 @@ class RunLiveDialogue:
         # Compteur de trames micro « voisées » consécutives (VAD du barge-in).
         voiced = {"n": 0}
         timing: dict[str, float | None] = {"endpoint": None}
+        # Panne du LLM (LIVE-12.5) : message de secours en cours, clôture à sa fin.
+        # `started` : le message a commencé à être prononcé (une réplique déjà en file, ex. un
+        # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
+        fallback: dict[str, object] = {"on": False, "text": "", "started": False, "deadline": None}
 
         async def finaliser(statut: str) -> None:
             """Sauvegarde + `final` (idempotent : une seule finalisation par session)."""
@@ -245,6 +254,38 @@ class RunLiveDialogue:
             if self._speculative and last_partial["text"].strip():
                 await process_user(last_partial["text"], count_turn=False)
 
+        async def close_after_fallback() -> None:
+            """Fin du message de secours (ou délai dépassé) → session « incomplet »."""
+            await finaliser("incomplet")
+            done.set()
+
+        async def on_llm_unavailable(ev: SpeechError) -> None:
+            """GPU injoignable : prévenir à voix haute, puis clore en « incomplet ».
+
+            Le message est prononcé par Piper (CPU), sans LLM. On attend sa fin
+            (`AgentTurnEnd`), borné par `fallback_timeout_s`, avant de clore.
+            """
+            if fallback["on"]:
+                return
+            fallback["on"] = True
+            self._metric_incr("llm_unavailable_total")
+            logger.warning("Session %s : LLM indisponible (%s)", session.id, ev.message)
+            await conn.send_json(
+                {"type": "error", "code": LLM_UNAVAILABLE, "message": "Service indisponible."}
+            )
+            if not isinstance(agent, SpeakDirectSession):
+                await close_after_fallback()
+                return
+            speaking["interrupted"] = False  # le message de secours doit être entendu
+            fallback["text"] = build_service_unavailable(langue)
+            await say(fallback["text"])
+
+            async def deadline() -> None:
+                await asyncio.sleep(self._fallback_timeout_s)
+                await close_after_fallback()
+
+            fallback["deadline"] = asyncio.create_task(deadline())
+
         async def from_client() -> None:
             while not done.is_set():
                 msg = await conn.receive()
@@ -314,7 +355,16 @@ class RunLiveDialogue:
                     await conn.send_json(
                         {"type": "transcript", "speaker": ev.speaker, "text": ev.text, "final": ev.is_final}
                     )
+                    if (
+                        fallback["on"]
+                        and ev.speaker == "agent"
+                        and ev.text.strip()
+                        and ev.text.strip() in fallback["text"]
+                    ):
+                        fallback["started"] = True  # phrase du message de secours (segmenté)
                     if ev.speaker == "user":
+                        if fallback["on"]:
+                            continue  # session en cours de clôture : plus de tour utilisateur
                         if ev.is_final and ev.text.strip():
                             last_partial["text"] = ""
                             await process_user(ev.text)
@@ -331,22 +381,35 @@ class RunLiveDialogue:
                     if ev.audio:
                         await conn.send_audio(ev.audio)
                 elif isinstance(ev, SpeechError):
+                    if ev.code == LLM_UNAVAILABLE:
+                        await on_llm_unavailable(ev)
+                        if done.is_set():
+                            return
+                        continue
                     await conn.send_json({"type": "error", "message": ev.message})
                     done.set()
                     return
                 elif isinstance(ev, AgentTurnEnd):
                     speaking["on"] = False
                     speaking["interrupted"] = False
+                    if fallback["started"]:  # message de secours prononcé : on clôt
+                        await close_after_fallback()
+                        return
 
         t_in = asyncio.create_task(from_client())
         t_out = asyncio.create_task(from_agent())
+        # `done` posé par n'importe qui (ex. délai du message de secours) termine la session.
+        t_done = asyncio.create_task(done.wait())
         try:
-            await asyncio.wait({t_in, t_out}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({t_in, t_out, t_done}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for t in (t_in, t_out):
+            taches = [t_in, t_out, t_done]
+            if isinstance(fallback["deadline"], asyncio.Task):
+                taches.append(fallback["deadline"])
+            for t in taches:
                 if not t.done():
                     t.cancel()
-            await asyncio.gather(t_in, t_out, return_exceptions=True)
+            await asyncio.gather(*taches, return_exceptions=True)
             # Finalisation de secours : `stop`/déconnexion PENDANT le récap — le
             # formulaire est complet, on sauvegarde en « termine » plutôt que de perdre
             # les données (le `final` peut échouer si la connexion est déjà fermée).

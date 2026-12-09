@@ -76,6 +76,19 @@ def build_clarification_request(language: Language) -> str:
     return "Alright, tell me what needs to be corrected."
 
 
+def build_service_unavailable(language: Language) -> str:
+    """Message de secours parlé quand le LLM (GPU) ne répond plus (LIVE-12.5)."""
+    if language is Language.FR:
+        return (
+            "Désolé, le service est momentanément indisponible. Je dois interrompre la "
+            "session ; les informations déjà notées sont conservées."
+        )
+    return (
+        "Sorry, the service is temporarily unavailable. I have to stop the session; "
+        "the information already noted has been kept."
+    )
+
+
 def build_confirmation_reprompt(language: Language) -> str:
     """Relance douce quand la réplique n'est ni une validation, ni une correction."""
     if language is Language.FR:

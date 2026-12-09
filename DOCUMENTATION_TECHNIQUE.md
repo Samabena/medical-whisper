@@ -120,8 +120,24 @@ Chaque serveur est un **composant Docker distinct**, orchestré par `docker-comp
 | Agent vocal | `SPEECH_AGENT` | `stub` (dev) · `sandwich` (prod) · `llm` (texte seul) |
 | STT | `STT_BACKEND` | `stub` · `whisperlive` (→ serveur en ligne `ws://srv-team-ia:9300`) |
 | TTS | `TTS_BACKEND` | `stub` · `piper_http` (→ `piper:5000`, recommandé) · `piper` (binaire local) |
-| Agent LLM | `AGENT_BACKEND` | `scripted` (dev) · `ollama` (streaming) |
-| Extraction | `EXTRACTOR_BACKEND` | `null` (dev) · `keyword` · `ollama` |
+| Agent LLM | `AGENT_BACKEND` | `scripted` (dev) · `ollama` (streaming) · `openai_compat` (llama-server, GPU) |
+| Extraction | `EXTRACTOR_BACKEND` | `null` (dev) · `keyword` · `ollama` · `openai_compat` (JSON imposé) |
+
+**Le LLM auto-hébergé** (EPIC 12) : `llama-server` (llama.cpp CUDA) sert Qwen3-Omni sur un GPU
+Novita L40S, avec une API compatible OpenAI. Le backend l'atteint par `LLM_URL` à travers un tunnel
+SSH (dev) ou WireGuard (prod), et s'authentifie avec `LLM_API_KEY`. Le serveur n'est **jamais** public.
+Un client HTTP unique (`app/infrastructure/llm/openai_compat.py`) sert l'agent
+(`OpenAICompatStreamingReply`, flux SSE) et l'extracteur (`OpenAICompatFlatExtractor`, JSON imposé
+par `response_format`). Si le GPU ne répond plus (délai, connexion, 5xx, clé refusée), le client lève
+`LlmUnavailableError`. Le sandwich émet alors `SpeechError(code="llm_unavailable")`, et
+l'orchestrateur réagit dans cet ordre :
+
+1. il envoie `{"type":"error","code":"llm_unavailable"}` au client ;
+2. il fait prononcer un message de secours par Piper ;
+3. il clôt la session en `incomplet`, en conservant les champs déjà extraits ;
+4. il incrémente la métrique `llm_unavailable_total`.
+
+Mise en place et vérification : `infra/gpu/README.md`, puis `python -m app.infrastructure.llm.check`.
 
 **Le serveur STT** (WhisperLive en ligne de l'équipe, `ws://srv-team-ia:9300`) : à la connexion le
 client envoie une config JSON, le serveur répond `SERVER_READY`, puis reçoit de l'audio
