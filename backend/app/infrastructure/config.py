@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     # >0 uniquement si on veut re-rejeter les transcriptions très incertaines (rare).
     stt_final_min_confidence: float = 0.0
 
+    # --- VAD : détection de parole du backend (Silero, EPIC 14) -------------
+    # Utilisé par SPEECH_AGENT=omni (plus de STT streaming : le VAD découpe les phrases).
+    vad_model_path: str = ""  # vide ⇒ silero_vad.onnx embarqué
+    vad_threshold: float = 0.5
+    vad_silence_ms: int = 900  # silence de fin de phrase (à régler par mesure)
+    vad_min_speech_ms: int = 380  # en dessous : toux, « hmm » → ignoré
+    vad_short_silence_ms: int = 250  # pause courte → déclenchement spéculatif
+    vad_spelling_silence_ms: int = 1500  # pendant une épellation (pauses entre lettres)
+
     # --- TTS : synthèse vocale (v3) ---------------------------------------
     # stub       : WAV de silence valide (dev/test, déterministe).
     # piper      : binaire Piper local (bare-metal), voix FR (synthèse par phrase).

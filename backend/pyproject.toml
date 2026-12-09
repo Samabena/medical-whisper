@@ -19,6 +19,9 @@ dependencies = [
     "argon2-cffi>=23.1",
     "cryptography>=42",
     "redis>=5.0",
+    # Silero VAD (EPIC 14, SPEECH_AGENT=omni) : modèle ONNX embarqué, CPU.
+    "onnxruntime>=1.17",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -55,3 +58,5 @@ include = ["app*"]
 # Lexique STT (hotwords) : fichiers de données embarqués dans le package installé
 # (indispensable en Docker : `pip install .` sans ces données perdrait les .txt).
 "app.infrastructure.stt.lexicon" = ["*.txt"]
+# Modèle Silero VAD (snakers4/silero-vad, licence MIT, ≈ 2 Mo).
+"app.infrastructure.vad" = ["*.onnx"]
