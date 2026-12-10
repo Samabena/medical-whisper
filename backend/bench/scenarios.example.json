@@ -1,0 +1,94 @@
+{
+  "_lisez_moi": "Modèle des scénarios LIVE-14.7 pour le formulaire de démo « consultation » (scripts/seed_dev.py). Copier dans bench/data/scenarios/scenarios.json (hors git) et enregistrer chaque WAV à côté : 16 kHz mono 16 bits, de vraies voix, aucun patient réel. Le champ « texte » est la phrase à dire ; il n'est pas lu par l'outil. statut null = aucun résultat enregistré (déconnexion pendant la collecte).",
+  "scenarios": [
+    {
+      "id": "collecte_recap_validation",
+      "steps": [
+        {"say": "s1_identite.wav", "texte": "Le patient s'appelle Kouassi, il a quarante-cinq ans."},
+        {"wait": "agent_quiet", "timeout": 30},
+        {"say": "s1_motif.wav", "texte": "Il vient pour une toux depuis trois jours, ce n'est pas urgent."},
+        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "agent_quiet", "timeout": 60},
+        {"say": "oui_cest_bon.wav", "texte": "Oui, c'est bon."}
+      ],
+      "expect": {
+        "statut": "termine",
+        "champs": {"patient_nom": "Kouassi", "patient_age": 45, "urgence": "faible"},
+        "present": ["awaiting_confirmation", "final"],
+        "absent": ["error"]
+      }
+    },
+    {
+      "id": "correction_au_recap",
+      "steps": [
+        {"say": "s1_identite.wav"},
+        {"wait": "agent_quiet", "timeout": 30},
+        {"say": "s1_motif.wav"},
+        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "agent_quiet", "timeout": 60},
+        {"say": "correction_age.wav", "texte": "Non, il a cinquante-deux ans."},
+        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "agent_quiet", "timeout": 60},
+        {"say": "oui_cest_bon.wav"}
+      ],
+      "expect": {
+        "statut": "termine",
+        "champs": {"patient_nom": "Kouassi", "patient_age": 52}
+      }
+    },
+    {
+      "id": "epellation",
+      "steps": [
+        {"say": "s2_nom_rare.wav", "texte": "La patiente s'appelle Gnamien Akissi, elle a trente ans."},
+        {"wait": "spelling", "timeout": 40},
+        {"wait": "agent_quiet", "timeout": 30},
+        {"say": "s2_epellation.wav", "texte": "G… N… A… M… I… E… N (une lettre par seconde environ)"},
+        {"wait": "agent_quiet", "timeout": 40}
+      ],
+      "expect": {
+        "champs": {"patient_nom": "Gnamien"},
+        "present": ["spelling"]
+      }
+    },
+    {
+      "id": "barge_in",
+      "steps": [
+        {"say": "s1_identite.wav"},
+        {"barge_in": "barge_in.wav", "after_ms": 700, "timeout": 30, "texte": "Attendez, ce n'est pas ça."},
+        {"wait": "agent_quiet", "timeout": 30}
+      ],
+      "expect": {"present": ["interrupted"]}
+    },
+    {
+      "id": "toux",
+      "steps": [
+        {"pause_ms": 1000},
+        {"say": "toux.wav", "texte": "une toux brève (moins de 0,4 s), sans parole"},
+        {"pause_ms": 4000}
+      ],
+      "expect": {"max_user_transcripts": 0, "absent": ["interrupted"]}
+    },
+    {
+      "id": "deconnexion",
+      "steps": [
+        {"say": "s1_identite.wav"},
+        {"wait": "form_state", "timeout": 40},
+        {"close": true}
+      ],
+      "expect": {"statut": null}
+    },
+    {
+      "id": "panne_gpu",
+      "manuel": true,
+      "_note": "Sauté par défaut. Lancer avec --only panne_gpu : couper llama-server quand l'outil le demande.",
+      "steps": [
+        {"say": "s1_identite.wav"},
+        {"wait": "agent_quiet", "timeout": 30},
+        {"operator": "Coupez llama-server sur l'instance GPU, puis appuyez sur Entrée"},
+        {"say": "s1_motif.wav"},
+        {"wait": "final", "timeout": 90}
+      ],
+      "expect": {"statut": "incomplet", "present": ["transcript_agent", "final"]}
+    }
+  ]
+}

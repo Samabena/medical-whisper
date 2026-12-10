@@ -66,3 +66,7 @@ Le résumé (`*.summary.json`) donne les moyennes et les médianes. Les seuils s
 
 Les hotwords et la consigne de transcription sont **ceux du produit** : formulaire + lexique global
 pour WhisperLive, `build_transcription_prompt` pour Omni (adapter `OmniTranscriber`).
+
+## Scénarios live de bout en bout (LIVE-14.7)
+
+`python -m bench.scenarios` rejoue des scénarios complets (collecte, récap, correction, épellation,-in, toux, déconnexion, panne du GPU) contre un vrai backend en mode Omni, par l'API'intégration et le WebSocket. Modèle : `bench/scenarios.example.json` ; procédure et essais sur les vrais postes : `docs/live/LIVE-14.7.md`.
