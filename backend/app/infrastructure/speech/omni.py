@@ -206,7 +206,7 @@ class OmniSpeechSession(SandwichSpeechSession):
                     # Hors collecte (correction, récap, épellation), l'orchestrateur pilote.
                     if self._phase == "collecte":
                         audio = ev.audio if isinstance(ev, UtteranceFinal) else None
-                        await self._dire(self.reply.reply(ev.text, audio=audio))
+                        await self._dire(self.reply.reply(ev.text, audio=audio), amorce=True)
         except asyncio.CancelledError:
             raise
         except LlmUnavailableError as exc:
@@ -237,6 +237,8 @@ class OmniSpeechAgent:
     silence_ms: int = 900
     spelling_silence_ms: int = 1500
     clause_min_chars: int = 60
+    fillers: tuple[str, ...] = ()  # VOX-22.3
+    filler_delay_ms: int = 0
     # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
     terms: TermsFn = field(default=lambda mots: mots)
 
@@ -264,4 +266,6 @@ class OmniSpeechAgent:
             voice=voice,
             language=language,
             clause_min_chars=self.clause_min_chars,
+            fillers=self.fillers,
+            filler_delay_ms=self.filler_delay_ms,
         )

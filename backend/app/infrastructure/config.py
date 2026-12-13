@@ -140,6 +140,10 @@ class Settings(BaseSettings):
     # Backchannel : court accusé joué immédiatement pour masquer la latence.
     backchannel: bool = False
     backchannel_text: str = "D'accord…"
+    # VOX-22.3 — Amorces : si la réponse n'a pas de son après N ms, l'agent dit une courte
+    # amorce pré-synthétisée (en rotation) au lieu d'un blanc. 0 = désactivé.
+    filler_delay_ms: int = 0
+    fillers: list[str] = ["Je note.", "Très bien.", "D'accord, je vois.", "Hum, oui."]
     # Borne de tokens de génération de l'agent. ⚠️ Les modèles à RAISONNEMENT (gpt-oss…)
     # consomment ce budget en raisonnement caché AVANT d'émettre la réponse parlée : trop bas
     # (ex. 120) → tout part dans le raisonnement → `content` vide → agent muet/garbled. On

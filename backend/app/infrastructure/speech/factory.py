@@ -53,6 +53,8 @@ def _build_sandwich(settings: Settings) -> SpeechAgentPort:
         stt_stream=build_stt_stream(settings),
         tts=build_tts(settings),
         reply_factory=reply_factory,
+        fillers=tuple(settings.fillers),
+        filler_delay_ms=settings.filler_delay_ms,
     )
 
 
@@ -101,6 +103,8 @@ def _build_omni(settings: Settings) -> SpeechAgentPort:
         silence_ms=settings.vad_silence_ms,
         spelling_silence_ms=settings.vad_spelling_silence_ms,
         terms=terms,
+        fillers=tuple(settings.fillers),
+        filler_delay_ms=settings.filler_delay_ms,
     )
 
 
