@@ -566,8 +566,13 @@ class RunLiveDialogue:
             avant = dict(state.values)
             state = await self._extractor.update(text, form, state, allow_overwrite=True)
             tag_source_turn(avant, state, turns["n"])
+            # Seules la valeur et la confiance comptent : un champ recréé à l'identique par
+            # l'extracteur n'est pas une correction.
             changed = {
-                nom: fv for nom, fv in state.values.items() if avant.get(nom) != fv
+                nom: fv
+                for nom, fv in state.values.items()
+                if (avant.get(nom) is None)
+                or (avant[nom].valeur, avant[nom].confiance) != (fv.valeur, fv.confiance)
             }
             if changed:
                 await conn.send_json(
@@ -576,7 +581,7 @@ class RunLiveDialogue:
                 await emit_changes()
                 recap_n["n"] += 1
                 await push_context()
-                ack = build_correction_ack(changed, form, langue)
+                ack = build_correction_ack(changed, form, langue, before=avant)
                 nouvelles = await new_alerts()  # la correction peut en faire apparaître
                 if nouvelles:
                     await conn.send_json({"type": "coherence_alerts",

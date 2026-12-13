@@ -69,6 +69,17 @@ def test_correction_ack_ne_relit_que_les_champs_changes():
     assert "?" in texte
 
 
+def test_accuse_de_correction_rappelle_l_ancienne_valeur():
+    """PROD-23.4 : « non, Dupont » → « Nom, Dupont au lieu de Martin », sans le reste du récap."""
+    avant = {"nom": FieldValue("Martin", Confidence.CONFIANT), "age": FieldValue(45, Confidence.CONFIANT)}
+    changed = {"nom": FieldValue("Dupont", Confidence.CONFIANT)}
+    texte = build_correction_ack(changed, _form(), Language.FR, before=avant)
+    assert "Nom, Dupont au lieu de Martin" in texte
+    assert "45" not in texte
+    en = build_correction_ack(changed, _form(), Language.EN, before=avant)
+    assert "Dupont instead of Martin" in en
+
+
 def test_clarification_et_relance():
     assert "corriger" in build_clarification_request(Language.FR)
     assert "corrected" in build_clarification_request(Language.EN)

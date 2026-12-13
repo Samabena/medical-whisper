@@ -320,7 +320,27 @@ async def test_correction_en_recap_ecrase_le_champ_confiant():
         if m.get("type") == "transcript" and m.get("speaker") == "agent"
     ]
     assert any("Dupont" in t for t in transcripts_agent)
+    # PROD-23.4 : l'accusé rappelle l'ancienne valeur, sans relire tout le récapitulatif.
+    assert any("Dupont au lieu de Martin" in t for t in transcripts_agent)
     assert (await results.get(session.id))["formulaire"]["nom"]["valeur"] == "Dupont"
+
+
+async def test_validation_qui_repete_la_valeur_n_est_pas_une_correction():
+    """« oui c'est bon, c'est bien Martin » valide : la valeur recréée à l'identique ne compte pas."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "oui c'est bon, c'est bien Martin"}),
+        ]
+    )
+    await _run(conn, agent_session, form, session, OverwritingExtractor())
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
+    agent = [m["text"] for m in conn.sent_json if m.get("type") == "transcript" and m.get("speaker") == "agent"]
+    assert not any("corrigé" in t for t in agent)
 
 
 async def test_infirmation_sans_valeur_relance_sans_clore():
