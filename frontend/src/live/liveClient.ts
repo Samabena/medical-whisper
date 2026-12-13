@@ -32,11 +32,24 @@ export interface LiveHandlers {
   onReplay?: (champ: string, available: boolean) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
+  /** La voix de l'agent démarre (true) ou s'arrête : fin de file audio ou coupure (barge-in). */
+  onAgentSpeaking?: (speaking: boolean) => void;
+  /** Niveau du micro, 0 à 1, environ 12 fois par seconde (animation de l'écoute). */
+  onMicLevel?: (level: number) => void;
+}
+
+export interface LiveOptions {
+  /** false : pas de micro (démo par fichier audio rejoué avec `sendAudio`). Défaut : true. */
+  microphone?: boolean;
 }
 
 export interface LiveSession {
   endTurn: () => void;
   sendText: (text: string) => void;
+  /** Envoie du PCM16 mono 16 kHz, comme le micro (rejeu d'un enregistrement en démo). */
+  sendAudio: (pcm: Int16Array) => void;
+  /** Le serveur découpe lui-même les phrases (VAD Silero) : pas de end_turn côté client. */
+  readonly serverVad: boolean;
   /** Demande l'audio du tour d'où vient la valeur du champ (réécoute du passage douteux). */
   requestReplay: (champ: string) => void;
   stop: () => void;
@@ -45,7 +58,8 @@ export interface LiveSession {
 export async function startLive(
   wsUrl: string,
   token: string,
-  handlers: LiveHandlers
+  handlers: LiveHandlers,
+  options: LiveOptions = {}
 ): Promise<LiveSession> {
   const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
   ws.binaryType = "arraybuffer";
@@ -64,6 +78,12 @@ export async function startLive(
   // plus en plus derrière le texte affiché (impression que « la voix ne dit pas le texte »).
   let scheduled: AudioBufferSourceNode[] = [];
   let audioGen = 0;
+  let speaking = false;
+  const setSpeaking = (v: boolean) => {
+    if (v === speaking) return;
+    speaking = v;
+    handlers.onAgentSpeaking?.(v);
+  };
   const flushAgentAudio = () => {
     audioGen++;
     for (const s of scheduled) {
@@ -75,6 +95,7 @@ export async function startLive(
     }
     scheduled = [];
     nextPlayTime = playCtx ? playCtx.currentTime : 0;
+    setSpeaking(false);
   };
   const playAgentAudio = (data: ArrayBuffer) => {
     // Chunk PCM s16le → Float32 [-1, 1]. On tronque à un nombre pair d'octets par sûreté
@@ -97,8 +118,10 @@ export async function startLive(
     src.start(start);
     nextPlayTime = start + buf.duration;
     scheduled.push(src);
+    setSpeaking(true);
     src.onended = () => {
       scheduled = scheduled.filter((s) => s !== src);
+      if (scheduled.length === 0) setSpeaking(false);
     };
   };
 
@@ -180,7 +203,9 @@ export async function startLive(
     typeof window !== "undefined" &&
     window.isSecureContext &&
     !!navigator.mediaDevices?.getUserMedia;
-  if (!microDispo) {
+  if (options.microphone === false) {
+    // Démo sans micro : l'audio arrive par sendAudio (fichier rejoué).
+  } else if (!microDispo) {
     handlers.onError?.(
       `Micro bloqué : origine non sécurisée (${origine}). Le navigateur n'autorise le ` +
         "micro qu'en HTTPS ou via http://localhost. Solutions : servir le site en HTTPS, " +
@@ -266,6 +291,7 @@ export async function startLive(
           buf[k] = Math.max(-1, Math.min(1, out[k])) * 0x7fff;
         }
         if (!buf.length) return;
+        if (handlers.onMicLevel) handlers.onMicLevel(Math.min(1, rms16(buf) / 4000));
         if (serverVad) {
           // Le VAD du serveur (Silero) a besoin du flux complet, silences compris : pas de
           // filtrage, pas de end_turn automatique. Le contexte glissant en attente part d'abord.
@@ -339,6 +365,12 @@ export async function startLive(
     },
     sendText: (text: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "user_text", text }));
+    },
+    sendAudio: (pcm: Int16Array) => {
+      if (ws.readyState === WebSocket.OPEN && pcm.length) ws.send(pcm.slice().buffer);
+    },
+    get serverVad() {
+      return serverVad;
     },
     requestReplay: (champ: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay_request", champ }));
