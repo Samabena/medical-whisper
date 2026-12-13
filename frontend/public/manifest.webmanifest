@@ -1,0 +1,17 @@
+{
+  "name": "Djeli — assistante de consultation",
+  "short_name": "Djeli",
+  "description": "Remplissez le dossier du patient à la voix, en mode guidé.",
+  "lang": "fr",
+  "start_url": "/m",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0E4F4C",
+  "theme_color": "#0E4F4C",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

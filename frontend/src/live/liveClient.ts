@@ -42,6 +42,8 @@ export interface LiveHandlers {
   onDiscreet?: (on: boolean, reason: string) => void;
   /** Source des champs qui viennent d'être remplis ou modifiés (jamais d'audio). */
   onFieldSource?: (champs: Record<string, FieldSource>) => void;
+  /** Question ciblée de l'agent (champ manquant ou douteux), en attente de réponse. */
+  onQuestion?: (q: { champ: string | null; kind: string; text: string }) => void;
 }
 
 /** Fil de preuve (PROD-23.2) : phrase du médecin d'où vient la valeur, et son moment. */
@@ -74,6 +76,8 @@ export interface LiveSession {
   requestReplay: (champ: string) => void;
   /** Mode discret (VOX-22.4) : l'agent se tait pendant que le médecin parle au patient. */
   setDiscreet: (on: boolean) => void;
+  /** Pause du micro : du silence est envoyé à la place de la voix (le flux continue). */
+  setMuted: (muted: boolean) => void;
   stop: () => void;
 }
 
@@ -109,6 +113,7 @@ export async function startLive(
   // VOX-22.1 — Baisse immédiate : dès qu'une trame micro est voisée pendant que l'agent parle,
   // sa voix tombe à 15 % sans attendre le serveur (~1 trame, < 100 ms). Le message `interrupted`
   // confirme et vide la file ; sans confirmation (bruit, toux), le volume revient.
+  let micMuted = false; // PROD-23.3 : bouton pause de la PWA
   let playGain: GainNode | null = null;
   let duckTimer: ReturnType<typeof setTimeout> | null = null;
   const DUCK_LEVEL = 0.15;
@@ -236,6 +241,9 @@ export async function startLive(
         flushAgentAudio();
         restoreVolume(); // la file est vide : la réponse suivante repart à plein volume
         break;
+      case "agent_question":
+        handlers.onQuestion?.({ champ: msg.champ ?? null, kind: String(msg.kind ?? ""), text: String(msg.text ?? "") });
+        break;
       case "field_source":
         handlers.onFieldSource?.(msg.champs ?? {});
         break;
@@ -352,6 +360,7 @@ export async function startLive(
           buf[k] = Math.max(-1, Math.min(1, out[k])) * 0x7fff;
         }
         if (!buf.length) return;
+        if (micMuted) buf.fill(0); // pause : silence envoyé, le VAD serveur clôt la phrase en cours
         const level = rms16(buf);
         if (handlers.onMicLevel) handlers.onMicLevel(Math.min(1, level / 4000));
         if (speaking && level >= BARGE_IN_RMS) duckAgent(); // même seuil que le serveur
@@ -436,6 +445,9 @@ export async function startLive(
     },
     get serverVad() {
       return serverVad;
+    },
+    setMuted: (m: boolean) => {
+      micMuted = m;
     },
     setDiscreet: (on: boolean) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "discreet", on }));
