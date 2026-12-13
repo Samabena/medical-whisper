@@ -107,10 +107,29 @@ def build_recap(
 
 
 def build_correction_ack(
-    changed: dict[str, FieldValue], form: FormDefinition, language: Language
+    changed: dict[str, FieldValue],
+    form: FormDefinition,
+    language: Language,
+    before: dict[str, FieldValue] | None = None,
 ) -> str:
-    """Accusé de correction : relit uniquement les champs modifiés puis re-demande."""
+    """Accusé de correction : relit uniquement les champs modifiés puis re-demande.
+
+    Avec `before`, l'ancienne valeur est rappelée (PROD-23.4) : « Température, 39 au lieu
+    de 38 ». Le médecin entend ce qui a changé, sans relire tout le récapitulatif."""
     items = _items(form, changed, language)
+    if before:
+        parts: list[str] = []
+        lien = "au lieu de" if language is Language.FR else "instead of"
+        for field_ in form.fields:
+            fv = changed.get(field_.name)
+            if fv is None or fv.valeur is None:
+                continue
+            texte = f"{field_.label}, {_formater_valeur(fv.valeur, language)}"
+            ancien = before.get(field_.name)
+            if ancien is not None and ancien.valeur is not None and ancien.valeur != fv.valeur:
+                texte += f" {lien} {_formater_valeur(ancien.valeur, language)}"
+            parts.append(texte)
+        items = " ; ".join(parts)
     if language is Language.FR:
         return f"C'est corrigé : {items}. Est-ce que tout est bon maintenant ?"
     return f"Got it, I updated: {items}. Is everything good now?"

@@ -20,6 +20,7 @@ from app.domain.value_objects import (
     FormStatus,
     Language,
     PRACTITIONER_DOMAINS,
+    SessionMode,
     SessionStatus,
     TermSource,
     TermStatus,
@@ -139,6 +140,7 @@ class LiveSession:
     # Compteurs de la session (métadonnées, aucune valeur clinique) : par session et par médecin.
     nb_epellations: int = 0
     nb_corrections: int = 0
+    mode: SessionMode = SessionMode.GUIDE  # PROD-23.1
 
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:

@@ -26,6 +26,22 @@ from bench.scenarios import (
 FIN = object()
 
 
+def test_budget_de_latence_p50_p95_par_etape():
+    """LIVE-20.2 : agrégat p50/p95 des budgets `metrics` publiés par le serveur."""
+    from bench.scenarios import latency_budget, percentiles
+
+    assert percentiles([]) == {"p50": None, "p95": None, "n": 0}
+    assert percentiles([300, None, 100, 200]) == {"p50": 200, "p95": 300, "n": 3}
+    budget = latency_budget([
+        {"endpoint_to_transcript_ms": 250, "transcript_to_agent_text_ms": 200,
+         "agent_text_to_audio_ms": 100, "total_ms": 550},
+        {"endpoint_to_transcript_ms": None, "transcript_to_agent_text_ms": 400,
+         "agent_text_to_audio_ms": 120, "total_ms": 520},
+    ])
+    assert budget["total_ms"] == {"p50": 520, "p95": 550, "n": 2}
+    assert budget["endpoint_to_transcript_ms"]["n"] == 1
+
+
 class FakeServerWs:
     def __init__(self, reponses: dict[int, list], *, server_vad: bool = True) -> None:
         self.reponses = reponses  # n° de phrase → messages (dict JSON ou bytes audio)

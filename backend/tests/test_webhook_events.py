@@ -116,7 +116,14 @@ async def test_orchestrateur_publie_form_updated_puis_session_completed():
         [ScriptedTurn("Le patient s'appelle Martin", "Merci"), ScriptedTurn("oui c'est bon", "Ok")],
         [Control({"type": "end_turn"}), Control({"type": "end_turn"})], espion,
     )
-    assert espion.updates == [({"nom": {"valeur": "Martin", "confiance": "confiant"}}, 1)]
+    [(changes, seq)] = espion.updates
+    assert seq == 1
+    # PROD-23.2 : la valeur arrive avec sa phrase source et son moment, jamais avec l'audio.
+    source = changes["nom"].pop("source")
+    assert changes == {"nom": {"valeur": "Martin", "confiance": "confiant"}}
+    assert source["phrase"] == "Le patient s'appelle Martin"
+    assert source["tour"] == 1 and isinstance(source["t"], float)
+    assert "audio" not in source
     assert [s for s, _ in espion.fins] == ["termine"]
 
 

@@ -34,9 +34,14 @@ class VoiceToFormClient:
             raise VoiceToFormError(resp.status_code, _safe_json(resp))
         return resp.json()
 
-    def create_session(self, form_id: str) -> dict:
-        """Crée une session live. Renvoie {session_id, ws_url, token, language, form_schema}."""
-        return self._request("POST", "/v1/integration/sessions", json={"form_id": form_id})
+    def create_session(self, form_id: str, mode: str = "guide") -> dict:
+        """Crée une session live. Renvoie {session_id, mode, ws_url, token, language, form_schema}.
+
+        `mode` : "guide" (conversation), "ambiant" (écoute silencieuse jusqu'au récap) ou
+        "dictee" (le médecin dicte, questions ciblées seulement)."""
+        return self._request(
+            "POST", "/v1/integration/sessions", json={"form_id": form_id, "mode": mode}
+        )
 
     def get_result(self, session_id: str) -> dict:
         """Récupère le formulaire final. 404 tant que la session n'est pas terminée."""

@@ -63,6 +63,21 @@ def _client(s: SimpleNamespace) -> TestClient:
     return TestClient(app)
 
 
+def test_mode_de_session_choisi_a_la_creation():
+    """PROD-23.1 : « guide » par défaut ; « ambiant » et « dictee » enregistrés ; le reste refusé."""
+    s = _seed()
+    client = _client(s)
+    auth = {"X-API-Key": s.cle}
+    defaut = client.post("/v1/integration/sessions", json={"form_id": "consult"}, headers=auth).json()
+    assert defaut["mode"] == "guide"
+    r = client.post("/v1/integration/sessions", json={"form_id": "consult", "mode": "ambiant"}, headers=auth)
+    assert r.status_code == 201 and r.json()["mode"] == "ambiant"
+    session = asyncio.run(s.sessions.get(r.json()["session_id"]))
+    assert session.mode.value == "ambiant"
+    faux = client.post("/v1/integration/sessions", json={"form_id": "consult", "mode": "bavard"}, headers=auth)
+    assert faux.status_code == 422
+
+
 def test_session_requiert_cle_api():
     client = _client(_seed())
     assert client.post("/v1/integration/sessions", json={"form_id": "consult"}).status_code == 401

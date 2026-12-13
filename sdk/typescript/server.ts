@@ -33,8 +33,10 @@ export class VoiceToForm {
   }
 
   /** Crée une session live et renvoie le jeton à transmettre au frontend. */
-  createSession(formId: string): Promise<SessionInfo> {
-    return this.request<SessionInfo>("POST", "/v1/integration/sessions", { form_id: formId });
+  /** `mode` : "guide" (défaut, conversation), "ambiant" (écoute silencieuse jusqu'au récap)
+   * ou "dictee" (le médecin dicte, questions ciblées seulement). */
+  createSession(formId: string, mode: "guide" | "ambiant" | "dictee" = "guide"): Promise<SessionInfo> {
+    return this.request<SessionInfo>("POST", "/v1/integration/sessions", { form_id: formId, mode });
   }
 
   /** Récupère le formulaire final (404 tant que la session n'est pas terminée). */

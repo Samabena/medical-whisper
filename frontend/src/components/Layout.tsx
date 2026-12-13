@@ -30,6 +30,9 @@ export function Layout() {
           <NavLink to="/console" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
             <IconConsole size={18} /> Console live
           </NavLink>
+          <NavLink to="/demo" className="nav-item">
+            <IconWave size={18} /> Démo
+          </NavLink>
           <NavLink to="/docs" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
             <IconBook size={18} /> Documentation
           </NavLink>

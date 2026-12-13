@@ -114,6 +114,14 @@ voice-to-form/
 | 17 | Questions de l'agent aux pauses & épellation | 15 |
 | 18 | Vocabulaire médical & noms ivoiriens (lexique, phonétique) | 17 |
 | 19 | Innovations : réécoute, lexique par médecin, alertes de cohérence | 15, 17, 18 |
+| 20 | Fondations live & **console de démo** | 14 |
+| 21 | Voix d'Abidjan : corpus de comédiens & synthèse affinée | 20 |
+| 22 | Moteur de conversation duplex (interruption, fin de tour, acquiescements, mode discret) | 20 |
+| 23 | Trois modes (ambiant, guidé, dictée), PWA, fil de preuve | 21, 22 |
+| 24 | Plateforme API multi-clients : API v1, portail développeurs, widget, FHIR | 20 |
+| 25 | Conformité, hébergement régional, pilotes & lancement | 23, 24 |
+
+> **Plan 2027 (EPICs 20–25)** : voir le doc « Djeli — Plan d'update 2027 » et le design lab. Décisions du 2026-12-13 : **plateforme API d'abord**, **la console sert de démo**, pas de travail sur les prix, on garde l'instance GPU actuelle (données fictives seulement).
 
 > **Chemin critique vers une démo live :** 0 → 1 → 6 → 5 → 7 → 8 (STT en CPU/stub, sans GPU).
 
@@ -541,6 +549,139 @@ voice-to-form/
 
 ---
 
+# EPIC 20 — Fondations live & console de démo
+
+> Objectif : une démo enregistrée où un médecin dialogue avec l'agent en moins d'une seconde de réponse. La console est **la** démo : elle passe par l'API publique, comme un intégrateur.
+
+### LIVE-20.1 — Stabiliser le mode omni
+**Tâches :** isoler les tests live du `backend/.env` local (les 3 `test_live_ws` en 4403) ; commiter les logs de latence de `omni.py` et `sandwich.py`.
+**Acceptation :** suite verte, que `backend/.env` soit en `sandwich` ou en `omni`.
+
+### LIVE-20.2 — Latence mesurée étape par étape
+**Tâches :** horodatages fin de tour → transcription → 1er mot → 1er son, dans les logs et dans un message WS `metrics` optionnel ; rapport p50/p95 dans `bench/scenarios.py`.
+**Acceptation :** chaque session de démo produit son budget de latence (cible p50 < 700 ms).
+
+### LIVE-20.3 — Première session réelle contre Qwen3-Omni
+**Dépend de :** 20.1, instance GPU actuelle.
+**Tâches :** exécuter la recette `docs/live/LIVE-14.7.md` avec un vrai micro ; consigner les résultats et les défauts.
+
+### UI-20.4 — Console de démo
+**Tâches :** refonte de `LiveConsolePage` d'après le design lab : conversation par locuteur, formulaire qui se remplit en direct avec bouton ▶ de réécoute, panneau de l'assistante (état écoute/discret), alerte de cohérence, récap ; sélecteur de mode et de voix. Passe par un jeton éphémère de l'API d'intégration, jamais par une route interne.
+**Acceptation :** démo jouable de bout en bout sur `consultation_v1`.
+
+### UI-20.5 — Mode démo sans micro
+**Tâches :** patient fictif préchargé ; bouton « rejouer un scénario » qui envoie un WAV de `bench/scenarios` dans la session, pour les démos en salle bruyante ou à distance.
+
+### VOX-20.6 — Banc d'écoute des voix
+**Tâches :** mêmes 12 répliques générées par chaque moteur candidat (Piper, Chatterbox Multilingual, 2 autres sous licence commerciale vérifiée) ; page d'écoute à l'aveugle avec notes naturel / accent / clarté.
+**Acceptation :** 3 médecins ont noté ; un moteur retenu pour l'affinage.
+
+---
+
+# EPIC 21 — Voix d'Abidjan
+
+### VOX-21.1 — Contrat et script d'enregistrement
+**Tâches :** contrat type comédien (cession pour entraînement et usage commercial d'une voix de synthèse, rémunération, droit de retrait) relu par un juriste ; script : vocabulaire médical, noms ivoiriens, nombres et posologies, épellation, acquiescements, 3 registres.
+
+### VOX-21.2 — Enregistrement du corpus
+**Tâches :** 4 comédiens (2 femmes, 2 hommes), ~15 h chacun, à Abidjan ; contrôle qualité, découpage, transcription alignée ; stockage chiffré **hors git**.
+
+### VOX-21.3 — Synthèse affinée en flux
+**Tâches :** affinage du moteur retenu (20.6) ; serveur de synthèse en flux sur GPU ; adapter TTS `abidjan` derrière le port TTS existant ; personas Awa et Kouadio (noms provisoires).
+**Acceptation :** 1er son < 150 ms sur le GPU.
+
+### VOX-21.4 — Porte « voix »
+**Tâches :** test à l'aveugle, 10 médecins ivoiriens.
+**Acceptation :** naturel ≥ 4,2/5 et accent reconnu comme ivoirien par ≥ 80 % des écouteurs. Sinon, la phase est prolongée.
+
+### VOX-21.5 — Jeu de test en vraies voix
+**Tâches :** remplacer le jeu de test en voix de synthèse (BENCH-13) par des phrases lues par les comédiens et par des médecins volontaires.
+
+---
+
+# EPIC 22 — Moteur de conversation duplex
+
+### VOX-22.1 — Interruption
+**Tâches :** dès que le médecin parle, coupure de la synthèse et vidage de la file audio côté client ; annulation d'écho conservée.
+**Acceptation :** l'agent se tait en < 100 ms.
+
+### VOX-22.2 — Fin de tour sémantique
+**Tâches :** petit classifieur (texte partiel + durée de pause) qui retarde la fin de tour quand la phrase n'est pas finie (« le patient a… euh… »).
+**Test :** 20 phrases inachevées du jeu de test ne déclenchent pas de réponse.
+
+### VOX-22.3 — Acquiescements et amorces
+**Tâches :** « mmh », « d'accord », « oui Docteur », « Je note… » pré-générés par persona ; joués pendant une longue dictée ou quand le LLM tarde.
+
+### VOX-22.4 — Mode discret
+**Tâches :** détection de deux locuteurs (diarisation légère) → l'agent se tait et confirme à l'écran ; il reprend la parole au récap.
+**Fait (2026-12-13) :** le mode discret lui-même (message `discreet`, bouton de la démo, levée automatique au récap).
+**Reste :** la détection automatique du second locuteur, qui appellera le même `set_discreet(True, "second_locuteur")`. Elle sera choisie et réglée sur de vrais enregistrements de consultation, par exemple avec un petit modèle d'empreinte vocale. Une heuristique sur la hauteur de voix confondrait deux voix proches.
+
+### VOX-22.5 — Mémoire de session
+**Tâches :** l'agent retient et réutilise le nom du patient et les éléments déjà dits (pas de question redondante).
+
+---
+
+# EPIC 23 — Trois modes, PWA, fil de preuve
+
+### PROD-23.1 — Modes ambiant, guidé, dictée
+**Tâches :** `mode` dans la création de session ; comportement de l'agent par mode (ambiant = muet jusqu'au récap, guidé = questions, dictée = mise en forme).
+
+### PROD-23.2 — Fil de preuve
+**Dépend de :** INNO-19.1.
+**Tâches :** chaque champ porte sa phrase source et son horodatage ; réécoute pendant la session à partir du tampon **en mémoire**, purgé au `final` ; le webhook transmet la phrase source, **jamais d'audio** (règle « Données de santé »).
+
+### PROD-23.3 — PWA mobile (mode guidé)
+**Tâches :** application installable pour les visites et les centres de santé ; écran d'après le design lab.
+
+### PROD-23.4 — Correction vocale au récap
+**Tâches :** « non, 39 de fièvre » corrige le champ visé sans relire tout le récap ; « c'est bon » valide.
+
+---
+
+# EPIC 24 — Plateforme API multi-clients
+
+### API-24.1 — API publique v1
+**Tâches :** routes versionnées `/v1` (sessions, formulaires, voix, modes) ; OpenAPI publiée ; compatibilité avec le SDK existant.
+
+### API-24.2 — Isolation par plateforme
+**Tâches :** quotas par plateforme ; clés de chiffrement par client ; journal d'audit consultable par la plateforme.
+
+### API-24.3 — Portail développeurs
+**Tâches :** clés sandbox et production, sessions récentes, webhooks (livraisons, rejeu), journal d'audit ; parcours « première session en 30 minutes ».
+
+### API-24.4 — Widget intégrable
+**Tâches :** web component `<djeli-session>` au-dessus du SDK navigateur (jeton éphémère, voix, mode).
+**Acceptation :** intégration dans une page tierce en une ligne.
+
+### API-24.5 — Sortie FHIR
+**Tâches :** dossier validé exporté en FHIR (QuestionnaireResponse) en plus du JSON, au choix de la plateforme.
+
+### API-24.6 — Suivi de consommation
+**Tâches :** minutes d'audio et sessions par plateforme, visibles dans le portail. Pas de facturation à ce stade.
+
+---
+
+# EPIC 25 — Conformité, hébergement régional, pilotes
+
+### OPS-25.1 — Autorisation ARTCI
+**Tâches :** dossier de traitement de données de santé (loi n° 2013-450) déposé en janvier 2027 ; consentement patient affiché et tracé en mode ambiant.
+
+### OPS-25.2 — Hébergement de production
+**Remplace :** DEP-14.8.
+**Tâches :** GPU en Côte d'Ivoire ou dans la région, ou mode on-premise chez la plateforme. L'instance Novita actuelle (Californie) reste réservée au développement et aux démos en données fictives.
+
+### OPS-25.3 — Pentest externe
+**Tâches :** avant l'ouverture publique de l'API.
+
+### OPS-25.4 — Comité médical
+**Tâches :** 3 médecins valident la table des alertes et chaque version du lexique.
+
+### OPS-25.5 — Pilotes et lancement
+**Tâches :** 2 plateformes intégrées, 3 cliniques pilotes ; mesure de la north star (minutes de saisie économisées par médecin et par semaine).
+
+---
+
 ---
 
 ## Ordre de développement conseillé
@@ -553,6 +694,7 @@ voice-to-form/
 6. **EPIC 9** — frontend Admin (+ console de test live).
 7. **EPIC 10–11** — conformité, observabilité, déploiement GPU.
 8. **EPICs 12–19 (Qwen3)** — deux pistes parallèles : moteur **12 → 13 → [Go/No-Go] → 14** ; produit **15 → 16 → 17 → 18 → 19** (indépendante de Whisper/Omni).
+9. **EPICs 20–25 (plan 2027)** — **20** d'abord (console de démo) ; puis **21 ∥ 22** (la voix) et **24** (plateforme API) en parallèle ; **23** ; **25** en continu jusqu'au lancement.
 
 > Le flux live est testable de bout en bout dès l'EPIC 7 **avec le stub STT** (aucun GPU).
 > Bascule prod = `STT_BACKEND=whisperlive` + WhisperLive large-v3 GPU (EPIC 11.1).

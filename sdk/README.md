@@ -70,6 +70,54 @@ Le premier message reçu sur le WebSocket annonce le mode d'écoute :
   Sans elle, la voix de l'agent captée par les haut-parleurs serait prise pour une reprise de
   parole et l'agent se couperait lui-même. `startLiveSession` le fait déjà.
 - `startLiveSession` streame déjà en continu : il fonctionne dans les deux modes.
+
+### Interruption par le médecin (message `interrupted`)
+
+Quand le médecin reprend la parole pendant que l'agent parle, le serveur arrête la réplique en
+cours, cesse d'envoyer son audio et envoie `{ "type": "interrupted" }`. Votre lecteur doit
+alors **vider sa file audio** : sinon les phrases déjà reçues continuent de jouer par-dessus
+le médecin.
+
+Pour une coupure perçue en moins de 100 ms, baissez aussi la voix de l'agent localement dès
+qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans attendre le
+serveur. Remettez le volume si `interrupted` n'arrive pas dans les 700 ms (toux, bruit). La
+console de démo (`frontend/src/live/liveClient.ts`) fait exactement cela.
+
+### Trois modes de session
+
+Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` ou
+`createSession(formId, "ambiant")`.
+
+| `mode` | Pour | Comportement de l'agent |
+|---|---|---|
+| `guide` (défaut) | téléconsultation, visite | il converse, relance et demande ce qui manque |
+| `ambiant` | consultation en cabinet | il écoute en silence (mode discret dès l'ouverture) et parle au récapitulatif |
+| `dictee` | compte rendu dicté | pas de conversation ni d'accusé ; seulement les questions ciblées (champ manquant ou douteux) |
+
+Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
+
+### Mode discret (messages `discreet`)
+
+Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent
+se tait alors : il ne répond plus, ne relance plus et n'émet plus d'accusé, mais le
+formulaire continue de se remplir (`form_state`). Le serveur confirme par
+`{ "type": "discreet", "on": true, "reason": "manuel" }`. Le mode est levé par
+`{ "type": "discreet", "on": false }`, ou de lui-même quand le formulaire est complet : le
+serveur envoie alors `reason: "recap"` et l'agent reprend la parole pour le récapitulatif.
+
+### Latence de chaque réponse (message `metrics`)
+
+Juste avant le premier son de chaque réponse, le serveur envoie le budget de latence du tour :
+
+```json
+{ "type": "metrics", "endpoint_to_transcript_ms": 240, "transcript_to_agent_text_ms": 310,
+  "agent_text_to_audio_ms": 120, "total_ms": 670 }
+```
+
+Les étapes vont de la fin de parole détectée au transcript final, puis au premier texte de
+l'agent, puis au premier son. Une étape non mesurée vaut `null` : par exemple, un tour tapé
+au clavier n'a pas de fin de parole. Le message est facultatif à traiter. Il ne contient
+que des durées, jamais de donnée clinique.
   `live.onSessionConfig(cb)` rejoue le mode même si vous vous abonnez après l'ouverture.
 
 ## Étape 3 — Récupérer le résultat (votre backend)
@@ -94,6 +142,20 @@ l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
 - **Léger** (recommandé) : `event_id`, `type`, `created_at`, `session_id`, `form_id`, `statut`.
   Aucune donnée clinique : récupérez le résultat avec `get_result()` (étape 3).
 - **Complet** : ajoute `data` (formulaire final + corrections, ou champs modifiés).
+
+**Fil de preuve.** Dans `form.updated`, chaque champ modifié porte sa source : la phrase du
+médecin d'où vient la valeur, et son moment en secondes depuis l'ouverture de la session.
+L'audio n'est jamais transmis.
+
+```json
+"champs": { "temperature": { "valeur": 39, "confiance": "confiant",
+  "source": { "phrase": "Elle a 39 de fièvre depuis hier", "t": 42.3, "tour": 4 } } }
+```
+
+`source` vaut `null` si la valeur ne vient d'aucune phrase (cas rare). Pendant la session, le
+WebSocket envoie la même information à votre interface : `{ "type": "field_source", "champs": { … } }`.
+La réécoute du passage (`replay_request`) reste possible jusqu'au `final`, à partir de l'audio
+gardé en mémoire, qui est ensuite purgé.
 
 En-têtes : `X-VTF-Timestamp`, `X-VTF-Signature: v1=<hex>[,v1=<hex>]` = HMAC-SHA256 du secret sur
 `"{timestamp}.{corps brut}"`, `X-VTF-Event-Id`.

@@ -8,13 +8,67 @@ GLISSANT (remplacé à chaque tour, jamais empilé).
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from app.domain.entities import FormDefinition, FormState
 from app.domain.value_objects import Language
+
+_PAS_LE_PATIENT = {"medecin", "doctor", "praticien", "prescripteur", "contact", "urgence"}
+
+
+def _cle(texte: str) -> str:
+    t = unicodedata.normalize("NFKD", texte.lower())
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def patient_address(form: FormDefinition, state: FormState, language: Language) -> str | None:
+    """VOX-22.5 — Comment appeler le patient (« M. Kouassi », « Awa Koné »), d'après les champs
+    déjà notés : nom, prénom et sexe repérés par leur nom ou leur libellé. None si inconnu."""
+    nom = prenom = sexe = None
+    for f in form.fields:
+        fv = state.values.get(f.name)
+        if fv is None or fv.valeur in (None, ""):
+            continue
+        mots = set(re.findall(r"[a-z]+", _cle(f"{f.name} {f.label}")))
+        if mots & _PAS_LE_PATIENT:
+            continue
+        valeur = str(fv.valeur).strip()
+        if mots & {"prenom", "prenoms", "first", "firstname", "given"}:
+            prenom = prenom or valeur
+        elif mots & {"nom", "name", "lastname", "surname"}:
+            nom = nom or valeur
+        elif mots & {"sexe", "sex", "genre", "gender"}:
+            sexe = _cle(valeur)[:1]
+    if not nom and not prenom:
+        return None
+    if nom and sexe in ("m", "h"):
+        return f"M. {nom}" if language is Language.FR else f"Mr {nom}"
+    if nom and sexe in ("f",):
+        return f"Mme {nom}" if language is Language.FR else f"Ms {nom}"
+    return " ".join(p for p in (prenom, nom) if p)
 
 
 def build_dialogue_context(
     form: FormDefinition, state: FormState, language: Language
 ) -> str:
+    texte = _etat_formulaire(form, state, language)
+    appel = patient_address(form, state, language)
+    if appel:
+        if language is Language.FR:
+            texte += (
+                f"\nLe patient : {appel}. Parle de lui par son nom de temps en temps, "
+                "comme un collègue qui suit le dossier, sans le répéter à chaque phrase."
+            )
+        else:
+            texte += (
+                f"\nThe patient: {appel}. Refer to them by name now and then, like a "
+                "colleague following the case, without repeating it in every sentence."
+            )
+    return texte
+
+
+def _etat_formulaire(form: FormDefinition, state: FormState, language: Language) -> str:
     lignes: list[str] = []
     manquants: list[str] = []
     for field_ in form.fields:

@@ -62,6 +62,7 @@ from app.application.live.spelling_mode import (
     wants_to_spell,
 )
 from app.application.live.transcript import SessionTranscript, tag_source_turn
+from app.application.live.turn_timing import TurnTiming
 from app.application.live.recap import (
     build_clarification_request,
     build_confirmation_reprompt,
@@ -82,6 +83,7 @@ from app.application.ports.speech_agent import (
     AudioChunk,
     Backchannel,
     ContextAwareSession,
+    InterruptibleSession,
     SpeakDirectSession,
     SpeechEndpoint,
     SpellingModeSession,
@@ -97,7 +99,7 @@ from app.domain.entities import (
     FormState,
     LiveSession,
 )
-from app.domain.value_objects import Confidence, Language, SessionStatus, TermSource
+from app.domain.value_objects import Confidence, Language, SessionMode, SessionStatus, TermSource
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +228,8 @@ class RunLiveDialogue:
         speaking = {"on": False, "interrupted": False}
         # Compteur de trames micro « voisées » consécutives (VAD du barge-in).
         voiced = {"n": 0}
-        timing: dict[str, float | None] = {"endpoint": None}
+        # Budget de latence du tour (LIVE-20.2) : fin de parole → transcript → texte → 1er son.
+        timing = TurnTiming()
         # Panne du LLM (LIVE-12.5) : message de secours en cours, clôture à sa fin.
         # `started` : le message a commencé à être prononcé (une réplique déjà en file, ex. un
         # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
@@ -238,6 +241,19 @@ class RunLiveDialogue:
         audio = AudioBuffer(self._replay_max_bytes, self._replay_turn_bytes)
         asking: dict[str, object] = {"q": None, "final": False}
         user_voice = {"partial": False, "last": 0.0}
+        # Mode discret (VOX-22.4) : le médecin parle avec le patient ; l'agent se tait,
+        # le formulaire continue de se remplir à l'écran, la parole revient au récap.
+        discret = {"on": False}
+        # Fil de preuve (PROD-23.2) : horodatage de chaque tour utilisateur (mémoire seulement).
+        session_t0 = time.monotonic()
+        turn_at: dict[int, float] = {}
+        publie: dict[str, FieldValue] = {}  # état à la dernière publication (webhook, sources)
+        # Mode de session (PROD-23.1). Dictée : pas de conversation libre ni d'accusé, mais les
+        # questions ciblées (champ manquant ou douteux) restent posées aux pauses.
+        dictee = session.mode is SessionMode.DICTEE
+
+        def conversation_off() -> bool:
+            return discret["on"] or dictee
 
         def user_speaking() -> bool:
             recent = time.monotonic() - user_voice["last"] < self._speech_hold_s
@@ -314,14 +330,13 @@ class RunLiveDialogue:
             if pas.action == "retry":
                 await say(build_spell_retry(langue))
                 return False
-            avant = dict(state.values)
             questions.discard_field(st.field)
             if pas.action == "accept":
                 valeur = format_spelled(pas.word or "", champs.get(st.field))
                 state.values[st.field] = FieldValue(valeur, Confidence.CONFIANT, turns["n"])
                 self._metric_incr("spellings_confirmed")
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)
+                await emit_changes()
                 await conn.send_json(
                     {"type": "spelling", "champ": st.field, "etat": "confirme", "mot": valeur}
                 )
@@ -337,7 +352,7 @@ class RunLiveDialogue:
 
         async def maybe_ask() -> bool:
             """Pose UNE question à la pause : jamais pendant que l'utilisateur parle."""
-            if not questions.enabled or done.is_set() or fallback["on"]:
+            if not questions.enabled or done.is_set() or fallback["on"] or discret["on"]:
                 return False
             if phase["v"] != "collecte" or asking["q"] is not None or user_speaking():
                 return False
@@ -430,18 +445,42 @@ class RunLiveDialogue:
             except Exception as exc:  # noqa: BLE001 — un webhook ne casse jamais le live
                 logger.warning("Webhook de fin de session non publié : %s", exc)
 
-        async def emit_changes(avant: dict) -> None:
-            """form.updated : champs ajoutés ou modifiés depuis `avant`, `seq` croissant."""
+        def field_source(fv: FieldValue) -> dict | None:
+            """Phrase du médecin d'où vient la valeur, et son moment (s depuis l'ouverture)."""
+            tour = fv.source_turn
+            if tour is None:
+                return None
+            phrase = transcript.user_text_of_turn(tour)
+            if not phrase:
+                return None
+            return {"phrase": phrase, "t": turn_at.get(tour), "tour": tour}
+
+        async def emit_changes() -> None:
+            """Champs ajoutés ou modifiés depuis la dernière publication : leur source vers le
+            client (`field_source`, PROD-23.2) et le webhook form.updated (`seq` croissant).
+
+            La source est la phrase du médecin et son moment dans la session, jamais l'audio
+            (règle « Données de santé ») : l'audio ne sert qu'à la réécoute, en mémoire."""
+            modifies = {
+                nom: fv
+                for nom, fv in state.values.items()
+                if nom not in publie
+                or (publie[nom].valeur, publie[nom].confiance) != (fv.valeur, fv.confiance)
+            }
+            publie.clear()
+            publie.update(state.values)
+            if not modifies:
+                return
+            sources = {nom: field_source(fv) for nom, fv in modifies.items()}
+            sources = {nom: s for nom, s in sources.items() if s is not None}
+            if sources:
+                await conn.send_json({"type": "field_source", "champs": sources})
             if self._events is None:
                 return
             changes = {
-                nom: {"valeur": fv.valeur, "confiance": fv.confiance.value}
-                for nom, fv in state.values.items()
-                if nom not in avant
-                or (avant[nom].valeur, avant[nom].confiance) != (fv.valeur, fv.confiance)
+                nom: {"valeur": fv.valeur, "confiance": fv.confiance.value, "source": sources.get(nom)}
+                for nom, fv in modifies.items()
             }
-            if not changes:
-                return
             seq["n"] += 1
             try:
                 await self._events.form_updated(
@@ -496,9 +535,24 @@ class RunLiveDialogue:
         async def push_context() -> None:
             """Pousse l'état du formulaire au LLM agent (message système glissant)."""
             if isinstance(agent, ContextAwareSession):
-                await agent.update_context(
-                    build_dialogue_context(form, state, langue), phase=phase["v"]
-                )
+                # En mode discret ou en dictée, une phase autre que « collecte » coupe
+                # l'auto-réponse (conversation libre) de l'agent.
+                vue = phase["v"]
+                if vue == "collecte" and discret["on"]:
+                    vue = "discret"
+                elif vue == "collecte" and dictee:
+                    vue = "dictee"
+                await agent.update_context(build_dialogue_context(form, state, langue), phase=vue)
+
+        async def set_discreet(on: bool, reason: str) -> None:
+            if discret["on"] == on:
+                return
+            discret["on"] = on
+            if on:
+                self._metric_incr("discreet_mode")
+            logger.info("Mode discret %s (%s)", "activé" if on else "levé", reason)
+            await push_context()
+            await conn.send_json({"type": "discreet", "on": on, "reason": reason})
 
         async def process_recap_turn(text: str) -> None:
             """Tour utilisateur en phase récap : correction OU validation vocale.
@@ -512,17 +566,22 @@ class RunLiveDialogue:
             avant = dict(state.values)
             state = await self._extractor.update(text, form, state, allow_overwrite=True)
             tag_source_turn(avant, state, turns["n"])
+            # Seules la valeur et la confiance comptent : un champ recréé à l'identique par
+            # l'extracteur n'est pas une correction.
             changed = {
-                nom: fv for nom, fv in state.values.items() if avant.get(nom) != fv
+                nom: fv
+                for nom, fv in state.values.items()
+                if (avant.get(nom) is None)
+                or (avant[nom].valeur, avant[nom].confiance) != (fv.valeur, fv.confiance)
             }
             if changed:
                 await conn.send_json(
                     {"type": "form_state", "state": form_state_to_dict(state)}
                 )
-                await emit_changes(avant)
+                await emit_changes()
                 recap_n["n"] += 1
                 await push_context()
-                ack = build_correction_ack(changed, form, langue)
+                ack = build_correction_ack(changed, form, langue, before=avant)
                 nouvelles = await new_alerts()  # la correction peut en faire apparaître
                 if nouvelles:
                     await conn.send_json({"type": "coherence_alerts",
@@ -559,7 +618,6 @@ class RunLiveDialogue:
                 logger.warning("Correction finale impossible : %s", exc)
                 proposals = []
             self._metric_observe("correction_latency_ms", (time.perf_counter() - debut) * 1000)
-            avant = dict(state.values)
             state, retenues = apply_corrections(form, state, proposals, transcript.as_text())
             if retenues:
                 corrections.extend(retenues)
@@ -569,7 +627,7 @@ class RunLiveDialogue:
                     if c.type == "lexique" and isinstance(c.nouvelle, str):
                         await learn(c.nouvelle, c.champ, TermSource.CORRECTION)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)  # la plateforme reçoit les valeurs corrigées
+                await emit_changes()  # la plateforme reçoit les valeurs corrigées
             return retenues
 
         async def send_replay(champ: str) -> None:
@@ -590,6 +648,8 @@ class RunLiveDialogue:
             self._metric_incr("user_turns")
             transcript.add(turns["n"], "user", text)
             audio.seal(turns["n"])  # réécoute (INNO-19.1) : aligné sur `source_turn`
+            # Fil de preuve (PROD-23.2) : moment du tour, en secondes depuis l'ouverture.
+            turn_at[turns["n"]] = round(time.monotonic() - session_t0, 1)
 
         async def process_user(text: str, *, count_turn: bool = True) -> None:
             """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
@@ -651,7 +711,7 @@ class RunLiveDialogue:
                             await conn.send_json(
                                 {"type": "form_state", "state": form_state_to_dict(state)}
                             )
-                            await emit_changes(avant)
+                            await emit_changes()
                             reporte = True
                         elif intention == "infirme" and len(text.split()) <= 3:
                             self._metric_incr("proposals_refused")
@@ -680,7 +740,8 @@ class RunLiveDialogue:
                 # Une passe spéculative anticipe le tour à venir (le final le refera).
                 tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)
+                if count_turn:  # spéculatif : source et webhook attendent le tour final
+                    await emit_changes()
                 self._metric_observe(
                     "form_state_latency_ms", (time.perf_counter() - debut) * 1000
                 )
@@ -693,6 +754,8 @@ class RunLiveDialogue:
 
         async def advance() -> None:
             """Après un tour : questions de fin de dictée, puis correction + récap, ou plafond."""
+            if discret["on"] and is_complete(form, state):
+                await set_discreet(False, "recap")  # l'agent reprend la parole
             fin_de_dictee = (is_complete(form, state) and questions.has_ready()) or (
                 questions.has_deferred() and dictation_over(form, state, questions)
             )
@@ -731,8 +794,8 @@ class RunLiveDialogue:
 
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
-            timing["endpoint"] = time.perf_counter()
-            if self._backchannel_on:
+            timing.endpoint()
+            if self._backchannel_on and not conversation_off():
                 await conn.send_json({"type": "backchannel", "text": self._backchannel_text})
                 self._metric_observe("backchannel_latency_ms", 0.0)
                 self._metric_incr("backchannel")
@@ -798,6 +861,10 @@ class RunLiveDialogue:
                             self._metric_incr("barge_in")
                             logger.info("Barge-in : parole détectée (VAD) → coupure de l'agent")
                             await conn.send_json({"type": "interrupted"})
+                            if isinstance(agent, InterruptibleSession):
+                                # VOX-22.1 : la réplique coupée n'est plus générée ni
+                                # synthétisée ; la réponse au médecin ne l'attend pas.
+                                await agent.interrupt()
                     else:
                         voiced["n"] = 0
                     await agent.send_audio(msg.data)
@@ -808,6 +875,7 @@ class RunLiveDialogue:
                         await agent.end_user_turn()
                     elif type_ == "user_text":  # tour de parole tapé (test/dev)
                         texte = msg.payload.get("text", "")
+                        timing.user_final()
                         await conn.send_json(
                             {"type": "transcript", "speaker": "user", "text": texte, "final": True}
                         )
@@ -822,9 +890,12 @@ class RunLiveDialogue:
                         if (
                             phase_avant == "collecte"
                             and phase["v"] == "collecte"
+                            and not conversation_off()
                             and isinstance(agent, TextDrivenSession)
                         ):
                             await agent.send_user_text(texte)
+                    elif type_ == "discreet":
+                        await set_discreet(bool(msg.payload.get("on")), "manuel")
                     elif type_ == "replay_request":
                         await send_replay(str(msg.payload.get("champ", "")))
                     elif type_ == "stop":
@@ -839,12 +910,12 @@ class RunLiveDialogue:
                     if speaking["interrupted"]:
                         continue  # audio agent supprimé jusqu'à la fin du tour (barge-in)
                     speaking["on"] = True
-                    if timing["endpoint"] is not None:
-                        self._metric_observe(
-                            "endpoint_to_first_audio_ms",
-                            (time.perf_counter() - timing["endpoint"]) * 1000,
-                        )
-                        timing["endpoint"] = None
+                    budget = timing.first_audio()
+                    if budget is not None:
+                        if budget["total_ms"] is not None:
+                            self._metric_observe("endpoint_to_first_audio_ms", budget["total_ms"])
+                        logger.info("Latence du tour : %s", budget)
+                        await conn.send_json({"type": "metrics", **budget})
                     await conn.send_audio(ev.data)
                 elif isinstance(ev, Transcript):
                     await conn.send_json(
@@ -857,6 +928,10 @@ class RunLiveDialogue:
                         and ev.text.strip() in fallback["text"]
                     ):
                         fallback["started"] = True  # phrase du message de secours (segmenté)
+                    if ev.speaker == "agent" and ev.text.strip():
+                        timing.agent_text()
+                    if ev.speaker == "user" and ev.is_final and ev.text.strip():
+                        timing.user_final()
                     if ev.speaker == "agent" and not fallback["on"]:
                         # Questions de l'agent gardées : la correction finale lit la dictée
                         # en contexte (« Quel âge ? — 45 »).
@@ -897,6 +972,11 @@ class RunLiveDialogue:
                         await close_after_fallback()
                         return
 
+        if session.mode is SessionMode.AMBIANT:
+            # Ambiant : l'agent écoute la consultation en silence ; il parle au récap.
+            await set_discreet(True, "ambiant")
+        elif dictee:
+            await push_context()  # l'agent sait dès le 1er tour qu'il ne converse pas
         t_in = asyncio.create_task(from_client())
         t_out = asyncio.create_task(from_agent())
         # `done` posé par n'importe qui (ex. délai du message de secours) termine la session.

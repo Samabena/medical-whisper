@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Callable, ClassVar
 
@@ -86,7 +87,7 @@ class OmniSttSession:
         self._resampler = Resampler(input_rate)
         self._out: asyncio.Queue[SttEvent | _Panne | None] = asyncio.Queue()
         # Phrases à transcrire, chacune avec la spéculation lancée à sa pause courte.
-        self._phrases: asyncio.Queue[tuple[bytes, asyncio.Task[str] | None]] = asyncio.Queue()
+        self._phrases: asyncio.Queue[tuple[bytes, asyncio.Task[str] | None, float]] = asyncio.Queue()
         self._spec: tuple[bytes, asyncio.Task[str]] | None = None  # (audio, transcription)
         self._closed = False
         self._worker = asyncio.create_task(self._transcrire_en_ordre())
@@ -126,7 +127,7 @@ class OmniSttSession:
         self._closed = True
         self._annuler_spec()
         while not self._phrases.empty():  # phrases en attente : leurs spéculations aussi
-            _, spec = self._phrases.get_nowait()
+            _, spec, _ = self._phrases.get_nowait()
             if spec is not None:
                 spec.cancel()
         if not self._worker.done():
@@ -150,7 +151,7 @@ class OmniSttSession:
                         tache = spec[1]  # pas de parole depuis la pause : même audio
                     else:
                         spec[1].cancel()
-                self._phrases.put_nowait((ev.audio, tache))
+                self._phrases.put_nowait((ev.audio, tache, time.perf_counter()))
 
     def _annuler_spec(self) -> None:
         if self._spec is not None:
@@ -163,7 +164,7 @@ class OmniSttSession:
     async def _transcrire_en_ordre(self) -> None:
         """Une phrase à la fois, dans l'ordre : endpoint puis final."""
         while True:
-            audio, spec = await self._phrases.get()
+            audio, spec, t_fin = await self._phrases.get()
             await self._out.put(SttEndpoint())
             try:
                 if spec is not None and not spec.cancelled():
@@ -180,6 +181,14 @@ class OmniSttSession:
             except LlmError as exc:  # requête refusée : la phrase est perdue, pas la session
                 logger.warning("Transcription Omni en échec : %s", exc)
                 continue
+            logger.debug(
+                "Omni transcription : audio=%.2f s, spéculative=%s, %d ms après la fin de phrase, mode=%s, texte=%r",
+                len(audio) / 32_000,
+                spec is not None and not spec.cancelled(),
+                (time.perf_counter() - t_fin) * 1000,
+                "épellation" if self._spelling else "normal",
+                texte,
+            )
             if texte.strip():
                 await self._out.put(UtteranceFinal(texte.strip(), audio=audio))
 
@@ -189,7 +198,7 @@ class OmniSpeechSession(SandwichSpeechSession):
 
     async def _pump_stt(self) -> None:
         try:
-            async for ev in self.stt.events():
+            async for ev in self._stt_events():
                 if isinstance(ev, SttEndpoint):
                     await self._out.put(SpeechEndpoint())
                 elif isinstance(ev, SttFinal) and ev.text.strip():
@@ -197,7 +206,7 @@ class OmniSpeechSession(SandwichSpeechSession):
                     # Hors collecte (correction, récap, épellation), l'orchestrateur pilote.
                     if self._phase == "collecte":
                         audio = ev.audio if isinstance(ev, UtteranceFinal) else None
-                        await self._dire(self.reply.reply(ev.text, audio=audio))
+                        await self._dire(self.reply.reply(ev.text, audio=audio), amorce=True)
         except asyncio.CancelledError:
             raise
         except LlmUnavailableError as exc:
@@ -228,6 +237,9 @@ class OmniSpeechAgent:
     silence_ms: int = 900
     spelling_silence_ms: int = 1500
     clause_min_chars: int = 60
+    fillers: tuple[str, ...] = ()  # VOX-22.3
+    filler_delay_ms: int = 0
+    turn_hold_ms: int = 0  # VOX-22.2
     # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
     terms: TermsFn = field(default=lambda mots: mots)
 
@@ -255,4 +267,7 @@ class OmniSpeechAgent:
             voice=voice,
             language=language,
             clause_min_chars=self.clause_min_chars,
+            fillers=self.fillers,
+            filler_delay_ms=self.filler_delay_ms,
+            turn_hold_ms=self.turn_hold_ms,
         )

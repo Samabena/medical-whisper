@@ -18,6 +18,7 @@ from app.domain.value_objects import (
     FieldType,
     FormStatus,
     Language,
+    SessionMode,
     SessionStatus,
     TermSource,
     TermStatus,
@@ -130,6 +131,7 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         practitioner_id=o.practitioner_id,
         nb_epellations=o.nb_epellations or 0,
         nb_corrections=o.nb_corrections or 0,
+        mode=SessionMode(o.mode or SessionMode.GUIDE.value),
     )
 
 

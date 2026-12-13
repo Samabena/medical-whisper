@@ -106,6 +106,11 @@ async def test_sandwich_remplit_le_formulaire_de_bout_en_bout():
     assert final["statut"] == "termine"
     assert final["form"]["nom"]["valeur"] == "Martin"
     assert (await results.get(session.id))["formulaire"]["nom"]["valeur"] == "Martin"
+    # Fil de preuve (PROD-23.2) : la console reçoit la phrase d'où vient chaque valeur.
+    sources = [m for m in conn.sent_json if m["type"] == "field_source"]
+    assert sources and sources[0]["champs"]["nom"]["phrase"] == "le patient s'appelle Martin"
+    # Le résultat stocké n'embarque pas la phrase (seules les valeurs sont conservées).
+    assert "source" not in (await results.get(session.id))["formulaire"]["nom"]
 
 
 async def test_sandwich_transmet_les_hotwords_de_session_au_stt():

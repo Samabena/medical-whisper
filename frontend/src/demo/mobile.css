@@ -1,0 +1,76 @@
+/* PROD-23.3 — PWA mobile, mode guidé (artboard « Mobile » du design lab Djeli). */
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap");
+
+.djm {
+  --lagune: #0e4f4c;
+  --lagune-2: #13615d;
+  --lagune-3: #13716b;
+  --doux: #a9cbc6;
+  --laterite: #e07a4f;
+  --laterite-txt: #e89a75;
+  --ivoire: #f6f1e8;
+  --encre: #14201e;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  background: var(--lagune);
+  color: var(--ivoire);
+  font-family: "Instrument Sans", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  max-width: 520px;
+  margin: 0 auto;
+}
+.djm h1, .djm h2 { font-family: "Bricolage Grotesque", system-ui, sans-serif; margin: 0; letter-spacing: -0.01em; }
+.djm p { margin: 0; }
+.djm .sub { font-size: 13px; color: var(--doux); }
+.djm .strong { font-size: 16px; font-weight: 600; }
+.djm .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.djm .round {
+  width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--lagune-2);
+  color: var(--ivoire); display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.djm .stage { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 8px 0 4px; }
+.djm .orb {
+  width: 128px; height: 128px; border-radius: 50%; background: var(--lagune-3);
+  display: flex; align-items: center; justify-content: center; margin: 24px 0 14px;
+  transition: box-shadow 120ms linear;
+}
+.djm .orb.parle { animation: djm-pulse 1.4s ease-in-out infinite; }
+@keyframes djm-pulse {
+  0%, 100% { box-shadow: 0 0 0 14px var(--lagune-2), 0 0 0 28px #11574f; }
+  50% { box-shadow: 0 0 0 20px var(--lagune-2), 0 0 0 38px #11574f; }
+}
+@media (prefers-reduced-motion: reduce) { .djm .orb.parle { animation: none; } }
+.djm .etat { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: var(--laterite-txt); text-transform: uppercase; }
+.djm .question { font-size: 26px; line-height: 1.2; text-align: center; }
+.djm .bulle { background: var(--lagune-2); border-radius: 18px; padding: 14px 16px; }
+.djm .bulle p + p { margin-top: 2px; }
+.djm .bulle .txt { font-size: 16px; line-height: 1.4; }
+.djm .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.djm .chip {
+  padding: 8px 12px; border-radius: 999px; background: var(--ivoire); color: var(--lagune);
+  font-size: 14px; font-weight: 600;
+}
+.djm .chip.doute { background: #f3d9c9; color: #7a2f12; }
+.djm .actions { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.djm .pill {
+  min-height: 48px; padding: 0 18px; border-radius: 999px; font: 600 15px "Instrument Sans", sans-serif;
+  cursor: pointer; border: 1px solid #4f8f89; background: transparent; color: var(--ivoire);
+}
+.djm .pill.plein { border: 0; background: var(--ivoire); color: var(--lagune); }
+.djm .pill:disabled { opacity: 0.45; cursor: default; }
+.djm .micro {
+  width: 72px; height: 72px; border: 0; border-radius: 50%; background: var(--laterite); color: var(--encre);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.djm .micro[aria-pressed="true"] { background: var(--ivoire); }
+.djm button:focus-visible, .djm input:focus-visible, .djm select:focus-visible { outline: 3px solid var(--laterite-txt); outline-offset: 2px; }
+.djm label { font-size: 13px; color: var(--doux); display: block; margin-bottom: 6px; }
+.djm input, .djm select {
+  width: 100%; box-sizing: border-box; min-height: 48px; border-radius: 14px; border: 1px solid #4f8f89;
+  background: var(--lagune-2); color: var(--ivoire); padding: 0 14px; font: 500 16px "Instrument Sans", sans-serif;
+}
+.djm .erreur { background: #5a2412; color: #ffe1d4; border-radius: 14px; padding: 12px 14px; font-size: 15px; }
+.djm .recap { background: var(--ivoire); color: var(--encre); border-radius: 18px; padding: 16px; font-size: 16px; line-height: 1.45; }
