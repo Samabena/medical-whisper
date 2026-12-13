@@ -614,6 +614,8 @@ voice-to-form/
 
 ### VOX-22.4 — Mode discret
 **Tâches :** détection de deux locuteurs (diarisation légère) → l'agent se tait et confirme à l'écran ; il reprend la parole au récap.
+**Fait (2026-12-13) :** le mode discret lui-même (message `discreet`, bouton de la démo, levée automatique au récap).
+**Reste :** la détection automatique du second locuteur, qui appellera le même `set_discreet(True, "second_locuteur")`. Elle sera choisie et réglée sur de vrais enregistrements de consultation, par exemple avec un petit modèle d'empreinte vocale. Une heuristique sur la hauteur de voix confondrait deux voix proches.
 
 ### VOX-22.5 — Mémoire de session
 **Tâches :** l'agent retient et réutilise le nom du patient et les éléments déjà dits (pas de question redondante).

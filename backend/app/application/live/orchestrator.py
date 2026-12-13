@@ -241,6 +241,9 @@ class RunLiveDialogue:
         audio = AudioBuffer(self._replay_max_bytes, self._replay_turn_bytes)
         asking: dict[str, object] = {"q": None, "final": False}
         user_voice = {"partial": False, "last": 0.0}
+        # Mode discret (VOX-22.4) : le médecin parle avec le patient ; l'agent se tait,
+        # le formulaire continue de se remplir à l'écran, la parole revient au récap.
+        discret = {"on": False}
 
         def user_speaking() -> bool:
             recent = time.monotonic() - user_voice["last"] < self._speech_hold_s
@@ -340,7 +343,7 @@ class RunLiveDialogue:
 
         async def maybe_ask() -> bool:
             """Pose UNE question à la pause : jamais pendant que l'utilisateur parle."""
-            if not questions.enabled or done.is_set() or fallback["on"]:
+            if not questions.enabled or done.is_set() or fallback["on"] or discret["on"]:
                 return False
             if phase["v"] != "collecte" or asking["q"] is not None or user_speaking():
                 return False
@@ -499,9 +502,19 @@ class RunLiveDialogue:
         async def push_context() -> None:
             """Pousse l'état du formulaire au LLM agent (message système glissant)."""
             if isinstance(agent, ContextAwareSession):
-                await agent.update_context(
-                    build_dialogue_context(form, state, langue), phase=phase["v"]
-                )
+                # En mode discret, la phase « discret » coupe l'auto-réponse de l'agent.
+                vue = "discret" if discret["on"] and phase["v"] == "collecte" else phase["v"]
+                await agent.update_context(build_dialogue_context(form, state, langue), phase=vue)
+
+        async def set_discreet(on: bool, reason: str) -> None:
+            if discret["on"] == on:
+                return
+            discret["on"] = on
+            if on:
+                self._metric_incr("discreet_mode")
+            logger.info("Mode discret %s (%s)", "activé" if on else "levé", reason)
+            await push_context()
+            await conn.send_json({"type": "discreet", "on": on, "reason": reason})
 
         async def process_recap_turn(text: str) -> None:
             """Tour utilisateur en phase récap : correction OU validation vocale.
@@ -696,6 +709,8 @@ class RunLiveDialogue:
 
         async def advance() -> None:
             """Après un tour : questions de fin de dictée, puis correction + récap, ou plafond."""
+            if discret["on"] and is_complete(form, state):
+                await set_discreet(False, "recap")  # l'agent reprend la parole
             fin_de_dictee = (is_complete(form, state) and questions.has_ready()) or (
                 questions.has_deferred() and dictation_over(form, state, questions)
             )
@@ -735,7 +750,7 @@ class RunLiveDialogue:
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
             timing.endpoint()
-            if self._backchannel_on:
+            if self._backchannel_on and not discret["on"]:
                 await conn.send_json({"type": "backchannel", "text": self._backchannel_text})
                 self._metric_observe("backchannel_latency_ms", 0.0)
                 self._metric_incr("backchannel")
@@ -830,9 +845,12 @@ class RunLiveDialogue:
                         if (
                             phase_avant == "collecte"
                             and phase["v"] == "collecte"
+                            and not discret["on"]
                             and isinstance(agent, TextDrivenSession)
                         ):
                             await agent.send_user_text(texte)
+                    elif type_ == "discreet":
+                        await set_discreet(bool(msg.payload.get("on")), "manuel")
                     elif type_ == "replay_request":
                         await send_replay(str(msg.payload.get("champ", "")))
                     elif type_ == "stop":

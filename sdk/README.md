@@ -83,6 +83,15 @@ qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans at
 serveur. Remettez le volume si `interrupted` n'arrive pas dans les 700 ms (toux, bruit). La
 console de démo (`frontend/src/live/liveClient.ts`) fait exactement cela.
 
+### Mode discret (messages `discreet`)
+
+Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent
+se tait alors : il ne répond plus, ne relance plus et n'émet plus d'accusé, mais le
+formulaire continue de se remplir (`form_state`). Le serveur confirme par
+`{ "type": "discreet", "on": true, "reason": "manuel" }`. Le mode est levé par
+`{ "type": "discreet", "on": false }`, ou de lui-même quand le formulaire est complet : le
+serveur envoie alors `reason: "recap"` et l'agent reprend la parole pour le récapitulatif.
+
 ### Latence de chaque réponse (message `metrics`)
 
 Juste avant le premier son de chaque réponse, le serveur envoie le budget de latence du tour :

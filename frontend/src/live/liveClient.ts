@@ -38,6 +38,8 @@ export interface LiveHandlers {
   onMicLevel?: (level: number) => void;
   /** Budget de latence d'un tour (LIVE-20.2), juste avant le premier son de l'agent. */
   onMetrics?: (m: TurnMetrics) => void;
+  /** Mode discret (VOX-22.4) : l'agent se tait ("manuel") ou reprend la parole ("recap"). */
+  onDiscreet?: (on: boolean, reason: string) => void;
 }
 
 export interface TurnMetrics {
@@ -61,6 +63,8 @@ export interface LiveSession {
   readonly serverVad: boolean;
   /** Demande l'audio du tour d'où vient la valeur du champ (réécoute du passage douteux). */
   requestReplay: (champ: string) => void;
+  /** Mode discret (VOX-22.4) : l'agent se tait pendant que le médecin parle au patient. */
+  setDiscreet: (on: boolean) => void;
   stop: () => void;
 }
 
@@ -222,6 +226,9 @@ export async function startLive(
         // voix de l'agent encore en file (le serveur a déjà cessé d'envoyer son audio).
         flushAgentAudio();
         restoreVolume(); // la file est vide : la réponse suivante repart à plein volume
+        break;
+      case "discreet":
+        handlers.onDiscreet?.(!!msg.on, String(msg.reason ?? ""));
         break;
       case "metrics":
         handlers.onMetrics?.(msg as TurnMetrics);
@@ -417,6 +424,9 @@ export async function startLive(
     },
     get serverVad() {
       return serverVad;
+    },
+    setDiscreet: (on: boolean) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "discreet", on }));
     },
     requestReplay: (champ: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay_request", champ }));

@@ -54,6 +54,8 @@ export function DemoPage() {
   const [level, setLevel] = useState(0);
   const [alerts, setAlerts] = useState<CoherenceAlert[]>([]);
   const [recap, setRecap] = useState<string | null>(null);
+  const [discreet, setDiscreet] = useState(false);
+  const discreetRef = useRef(false);
   const [finalStatut, setFinalStatut] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [typed, setTyped] = useState("");
@@ -112,7 +114,7 @@ export function DemoPage() {
     setError(null);
     setStatus("connecting");
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
-    setRecap(null); setFinalStatut(null); setLatences([]); setThinking(false); setSpeaking(false); setElapsed(0);
+    setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setThinking(false); setSpeaking(false); setElapsed(0);
     try {
       const info = await integrationApi.createSession(apiKey.trim(), formId);
       setTitre(info.form_schema.titre || formId);
@@ -135,7 +137,7 @@ export function DemoPage() {
               setPartial(text);
             } else {
               setPartial("");
-              setThinking(true);
+              if (!discreetRef.current) setThinking(true);
               setTurns((prev) => [...prev, { who: "user", text, at: t() }]);
             }
           },
@@ -156,6 +158,7 @@ export function DemoPage() {
           onAgentSpeaking: (v) => { setSpeaking(v); if (v) setThinking(false); },
           onMicLevel: (l) => setLevel(l),
           onMetrics: (m) => setLatences((prev) => [...prev, m]),
+          onDiscreet: (on) => { discreetRef.current = on; setDiscreet(on); if (on) setThinking(false); },
           onError: (m) => setError(m),
           onClose: () => setStatus("done"),
         },
@@ -211,8 +214,11 @@ export function DemoPage() {
 
   const etat = !running
     ? finalStatut ? "Session terminée" : "Connexion…"
+    : discreet && !speaking ? `${ASSISTANTE} reste discrète`
     : speaking ? `${ASSISTANTE} parle` : thinking ? `${ASSISTANTE} réfléchit…` : `${ASSISTANTE} vous écoute`;
-  const etatLigne = speaking
+  const etatLigne = discreet
+    ? "Parlez avec votre patient : je note en silence et je reprends au récapitulatif."
+    : speaking
     ? "Parlez pour l'interrompre : elle se tait aussitôt."
     : status === "confirming"
       ? "Dites « c'est bon » pour valider, ou corrigez à la voix."
@@ -284,6 +290,9 @@ export function DemoPage() {
           {running ? (
             <>
               <button type="button" className="dj-btn dj-btn-ghost" onClick={() => fileInput.current?.click()} disabled={replayProgress !== null}>Rejouer un enregistrement</button>
+              <button type="button" className="dj-btn dj-btn-ghost" aria-pressed={discreet} onClick={() => sessionRef.current?.setDiscreet(!discreet)} title="L'assistante se tait pendant que vous parlez au patient">
+                {discreet ? "Reprendre la parole" : "Mode discret"}
+              </button>
               <button type="button" className="dj-btn dj-btn-dark" onClick={stop}>Terminer</button>
             </>
           ) : (
