@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 from app.application.live.segmenter import aiter_sentences
+from app.application.live.turn_end import hold_unfinished
 from app.application.ports.llm import LlmUnavailableError
 from app.application.ports.speech_agent import (
     LLM_UNAVAILABLE,
@@ -77,6 +78,7 @@ class SandwichSpeechSession:
     # dit une courte amorce (« Je note. ») au lieu d'un silence. 0 ou liste vide = désactivé.
     fillers: tuple[str, ...] = ()
     filler_delay_ms: int = 0
+    turn_hold_ms: int = 0  # VOX-22.2
 
     def __post_init__(self) -> None:
         self._out: asyncio.Queue[SpeechEvent | None] = asyncio.Queue()
@@ -87,12 +89,25 @@ class SandwichSpeechSession:
         self._filler_pcm: list[tuple[str, bytes]] = []  # amorces pré-synthétisées
         self._filler_next = 0
         self._warm: asyncio.Task | None = None
+        self._spelling = False
         self._courant: asyncio.Task | None = None  # réplique en cours (VOX-22.1)
         self._abandon: asyncio.Task | None = None  # réplique interrompue volontairement
         if self.fillers and self.filler_delay_ms > 0:
             self._warm = asyncio.create_task(self._prepare_fillers())
         self._pump = asyncio.create_task(self._pump_stt())
         self._opening = asyncio.create_task(self._dire(self.reply.opening()))
+
+    def _stt_events(self) -> AsyncIterator:
+        """Événements STT, avec la fin de tour sémantique (VOX-22.2) : un final inachevé
+        (« le patient a… euh ») attend `turn_hold_ms` une éventuelle suite avant de partir."""
+        if self.turn_hold_ms <= 0:
+            return self.stt.events()
+        return hold_unfinished(
+            self.stt.events(),
+            hold_s=self.turn_hold_ms / 1000,
+            language=self.language,
+            active=lambda: not self._spelling,
+        )
 
     async def _prepare_fillers(self) -> None:
         """Synthétise les amorces une fois, à l'ouverture : elles partent ensuite sans attendre."""
@@ -202,7 +217,7 @@ class SandwichSpeechSession:
 
     async def _pump_stt(self) -> None:
         try:
-            async for ev in self.stt.events():
+            async for ev in self._stt_events():
                 if isinstance(ev, SttPartial):
                     if ev.stable and ev.text.strip():
                         await self._out.put(Transcript(ev.text, "user", stable=True))
@@ -239,6 +254,7 @@ class SandwichSpeechSession:
 
     async def set_spelling_mode(self, on: bool) -> None:
         """Épellation (LIVE-17.3) : relaie la consigne « lettres seulement » au STT s'il la gère."""
+        self._spelling = on  # pendant l'épellation, pas de retenue sémantique (VOX-22.2)
         setter = getattr(self.stt, "set_spelling_mode", None)
         if setter is not None:
             await setter(on)
@@ -288,6 +304,7 @@ class SandwichSpeechAgent:
     clause_min_chars: int = 60  # segmentation fine (clauses) pour réduire la latence du 1er son
     fillers: tuple[str, ...] = ()  # VOX-22.3
     filler_delay_ms: int = 0
+    turn_hold_ms: int = 0  # VOX-22.2
 
     async def open(
         self,
@@ -310,4 +327,5 @@ class SandwichSpeechAgent:
             clause_min_chars=self.clause_min_chars,
             fillers=self.fillers,
             filler_delay_ms=self.filler_delay_ms,
+            turn_hold_ms=self.turn_hold_ms,
         )

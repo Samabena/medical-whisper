@@ -198,7 +198,7 @@ class OmniSpeechSession(SandwichSpeechSession):
 
     async def _pump_stt(self) -> None:
         try:
-            async for ev in self.stt.events():
+            async for ev in self._stt_events():
                 if isinstance(ev, SttEndpoint):
                     await self._out.put(SpeechEndpoint())
                 elif isinstance(ev, SttFinal) and ev.text.strip():
@@ -239,6 +239,7 @@ class OmniSpeechAgent:
     clause_min_chars: int = 60
     fillers: tuple[str, ...] = ()  # VOX-22.3
     filler_delay_ms: int = 0
+    turn_hold_ms: int = 0  # VOX-22.2
     # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
     terms: TermsFn = field(default=lambda mots: mots)
 
@@ -268,4 +269,5 @@ class OmniSpeechAgent:
             clause_min_chars=self.clause_min_chars,
             fillers=self.fillers,
             filler_delay_ms=self.filler_delay_ms,
+            turn_hold_ms=self.turn_hold_ms,
         )

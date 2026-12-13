@@ -143,6 +143,9 @@ class Settings(BaseSettings):
     # VOX-22.3 — Amorces : si la réponse n'a pas de son après N ms, l'agent dit une courte
     # amorce pré-synthétisée (en rotation) au lieu d'un blanc. 0 = désactivé.
     filler_delay_ms: int = 0
+    # VOX-22.2 — Fin de tour sémantique : un final inachevé (« le patient a… euh ») attend
+    # jusqu'à N ms la suite de la phrase avant que l'agent réponde. 0 = désactivé.
+    turn_hold_ms: int = 1500
     fillers: list[str] = ["Je note.", "Très bien.", "D'accord, je vois.", "Hum, oui."]
     # Borne de tokens de génération de l'agent. ⚠️ Les modèles à RAISONNEMENT (gpt-oss…)
     # consomment ce budget en raisonnement caché AVANT d'émettre la réponse parlée : trop bas
