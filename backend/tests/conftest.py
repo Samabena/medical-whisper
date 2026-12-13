@@ -11,6 +11,9 @@ import pytest_asyncio
 # JWT_SECRET ≥ 32 caractères (validation de config, SEC-2.1).
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-prod-0123456789abcdef")
 os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password")
+# Les tests ne dépendent pas du backend/.env du poste : une allowlist CORS locale
+# (ex. la console sur localhost:5173) ferait refuser le WebSocket de test (4403).
+os.environ["CORS_ORIGINS"] = "[]"
 
 
 @pytest.fixture

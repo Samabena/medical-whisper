@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
@@ -88,6 +89,8 @@ class SandwichSpeechSession:
         (plusieurs `AudioChunk` par phrase) → premier son plus tôt et lecture gapless côté
         navigateur. La segmentation fine (clauses) réduit encore la latence du 1er son."""
         async with self._reply_lock:
+            t0 = time.perf_counter()
+            premier_son = True
             try:
                 async for phrase in aiter_sentences(
                     source, clause_min_chars=self.clause_min_chars
@@ -98,10 +101,18 @@ class SandwichSpeechSession:
                     if not parle:
                         continue  # phrase = uniquement des symboles : rien à dire
                     await self._out.put(Transcript(parle, "agent", is_final=False))
+                    logger.debug(
+                        "Agent : phrase prête à %d ms : %r", (time.perf_counter() - t0) * 1000, parle
+                    )
                     try:
                         async for pcm in self.tts.stream(parle, self.voice):
                             if self._closed:
                                 return
+                            if pcm and premier_son:
+                                premier_son = False
+                                logger.debug(
+                                    "Agent : 1er son (TTS) à %d ms", (time.perf_counter() - t0) * 1000
+                                )
                             if pcm:
                                 await self._out.put(AudioChunk(pcm))
                     except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
