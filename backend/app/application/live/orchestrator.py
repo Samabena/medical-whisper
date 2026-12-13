@@ -244,6 +244,10 @@ class RunLiveDialogue:
         # Mode discret (VOX-22.4) : le médecin parle avec le patient ; l'agent se tait,
         # le formulaire continue de se remplir à l'écran, la parole revient au récap.
         discret = {"on": False}
+        # Fil de preuve (PROD-23.2) : horodatage de chaque tour utilisateur (mémoire seulement).
+        session_t0 = time.monotonic()
+        turn_at: dict[int, float] = {}
+        publie: dict[str, FieldValue] = {}  # état à la dernière publication (webhook, sources)
         # Mode de session (PROD-23.1). Dictée : pas de conversation libre ni d'accusé, mais les
         # questions ciblées (champ manquant ou douteux) restent posées aux pauses.
         dictee = session.mode is SessionMode.DICTEE
@@ -326,14 +330,13 @@ class RunLiveDialogue:
             if pas.action == "retry":
                 await say(build_spell_retry(langue))
                 return False
-            avant = dict(state.values)
             questions.discard_field(st.field)
             if pas.action == "accept":
                 valeur = format_spelled(pas.word or "", champs.get(st.field))
                 state.values[st.field] = FieldValue(valeur, Confidence.CONFIANT, turns["n"])
                 self._metric_incr("spellings_confirmed")
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)
+                await emit_changes()
                 await conn.send_json(
                     {"type": "spelling", "champ": st.field, "etat": "confirme", "mot": valeur}
                 )
@@ -442,18 +445,42 @@ class RunLiveDialogue:
             except Exception as exc:  # noqa: BLE001 — un webhook ne casse jamais le live
                 logger.warning("Webhook de fin de session non publié : %s", exc)
 
-        async def emit_changes(avant: dict) -> None:
-            """form.updated : champs ajoutés ou modifiés depuis `avant`, `seq` croissant."""
+        def field_source(fv: FieldValue) -> dict | None:
+            """Phrase du médecin d'où vient la valeur, et son moment (s depuis l'ouverture)."""
+            tour = fv.source_turn
+            if tour is None:
+                return None
+            phrase = transcript.user_text_of_turn(tour)
+            if not phrase:
+                return None
+            return {"phrase": phrase, "t": turn_at.get(tour), "tour": tour}
+
+        async def emit_changes() -> None:
+            """Champs ajoutés ou modifiés depuis la dernière publication : leur source vers le
+            client (`field_source`, PROD-23.2) et le webhook form.updated (`seq` croissant).
+
+            La source est la phrase du médecin et son moment dans la session, jamais l'audio
+            (règle « Données de santé ») : l'audio ne sert qu'à la réécoute, en mémoire."""
+            modifies = {
+                nom: fv
+                for nom, fv in state.values.items()
+                if nom not in publie
+                or (publie[nom].valeur, publie[nom].confiance) != (fv.valeur, fv.confiance)
+            }
+            publie.clear()
+            publie.update(state.values)
+            if not modifies:
+                return
+            sources = {nom: field_source(fv) for nom, fv in modifies.items()}
+            sources = {nom: s for nom, s in sources.items() if s is not None}
+            if sources:
+                await conn.send_json({"type": "field_source", "champs": sources})
             if self._events is None:
                 return
             changes = {
-                nom: {"valeur": fv.valeur, "confiance": fv.confiance.value}
-                for nom, fv in state.values.items()
-                if nom not in avant
-                or (avant[nom].valeur, avant[nom].confiance) != (fv.valeur, fv.confiance)
+                nom: {"valeur": fv.valeur, "confiance": fv.confiance.value, "source": sources.get(nom)}
+                for nom, fv in modifies.items()
             }
-            if not changes:
-                return
             seq["n"] += 1
             try:
                 await self._events.form_updated(
@@ -546,7 +573,7 @@ class RunLiveDialogue:
                 await conn.send_json(
                     {"type": "form_state", "state": form_state_to_dict(state)}
                 )
-                await emit_changes(avant)
+                await emit_changes()
                 recap_n["n"] += 1
                 await push_context()
                 ack = build_correction_ack(changed, form, langue)
@@ -586,7 +613,6 @@ class RunLiveDialogue:
                 logger.warning("Correction finale impossible : %s", exc)
                 proposals = []
             self._metric_observe("correction_latency_ms", (time.perf_counter() - debut) * 1000)
-            avant = dict(state.values)
             state, retenues = apply_corrections(form, state, proposals, transcript.as_text())
             if retenues:
                 corrections.extend(retenues)
@@ -596,7 +622,7 @@ class RunLiveDialogue:
                     if c.type == "lexique" and isinstance(c.nouvelle, str):
                         await learn(c.nouvelle, c.champ, TermSource.CORRECTION)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)  # la plateforme reçoit les valeurs corrigées
+                await emit_changes()  # la plateforme reçoit les valeurs corrigées
             return retenues
 
         async def send_replay(champ: str) -> None:
@@ -617,6 +643,8 @@ class RunLiveDialogue:
             self._metric_incr("user_turns")
             transcript.add(turns["n"], "user", text)
             audio.seal(turns["n"])  # réécoute (INNO-19.1) : aligné sur `source_turn`
+            # Fil de preuve (PROD-23.2) : moment du tour, en secondes depuis l'ouverture.
+            turn_at[turns["n"]] = round(time.monotonic() - session_t0, 1)
 
         async def process_user(text: str, *, count_turn: bool = True) -> None:
             """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
@@ -678,7 +706,7 @@ class RunLiveDialogue:
                             await conn.send_json(
                                 {"type": "form_state", "state": form_state_to_dict(state)}
                             )
-                            await emit_changes(avant)
+                            await emit_changes()
                             reporte = True
                         elif intention == "infirme" and len(text.split()) <= 3:
                             self._metric_incr("proposals_refused")
@@ -707,7 +735,8 @@ class RunLiveDialogue:
                 # Une passe spéculative anticipe le tour à venir (le final le refera).
                 tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
-                await emit_changes(avant)
+                if count_turn:  # spéculatif : source et webhook attendent le tour final
+                    await emit_changes()
                 self._metric_observe(
                     "form_state_latency_ms", (time.perf_counter() - debut) * 1000
                 )

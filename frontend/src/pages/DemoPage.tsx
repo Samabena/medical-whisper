@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { integrationApi, type SessionMode } from "../api/client";
 import type { FieldDef } from "../api/types";
-import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics } from "../live/liveClient";
+import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics, type FieldSource } from "../live/liveClient";
 import { decodeTo16k, streamPcm } from "../demo/replayFile";
 import "../demo/demo.css";
 
@@ -62,6 +62,7 @@ export function DemoPage() {
   const [recap, setRecap] = useState<string | null>(null);
   const [discreet, setDiscreet] = useState(false);
   const [mode, setMode] = useState<SessionMode>("guide");
+  const [sources, setSources] = useState<Record<string, FieldSource>>({});
   const discreetRef = useRef(false);
   const [finalStatut, setFinalStatut] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -121,7 +122,7 @@ export function DemoPage() {
     setError(null);
     setStatus("connecting");
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
-    setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setThinking(false); setSpeaking(false); setElapsed(0);
+    setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setSources({}); setThinking(false); setSpeaking(false); setElapsed(0);
     try {
       const info = await integrationApi.createSession(apiKey.trim(), formId, mode);
       setTitre(info.form_schema.titre || formId);
@@ -165,6 +166,7 @@ export function DemoPage() {
           onAgentSpeaking: (v) => { setSpeaking(v); if (v) setThinking(false); },
           onMicLevel: (l) => setLevel(l),
           onMetrics: (m) => setLatences((prev) => [...prev, m]),
+          onFieldSource: (champs) => setSources((prev) => ({ ...prev, ...champs })),
           onDiscreet: (on) => { discreetRef.current = on; setDiscreet(on); if (on) setThinking(false); },
           onError: (m) => setError(m),
           onClose: () => setStatus("done"),
@@ -382,10 +384,13 @@ export function DemoPage() {
                       {fresh && val ? " · à l'instant" : conf === "incertain" && val ? " · à confirmer" : ""}
                     </p>
                     <p className="val">{val ?? "En attente"}</p>
+                    {val && sources[f.name] && (
+                      <p className="dj-note" style={{ fontStyle: "italic", marginTop: 2 }} title="Phrase d'où vient la valeur">« {sources[f.name].phrase} »</p>
+                    )}
                   </div>
                   {running && val && conf !== "manquant" && (
                     <button type="button" className="dj-play" aria-label={`Réécouter la phrase source de ${f.label}`} onClick={() => sessionRef.current?.requestReplay(f.name)}>
-                      ▶ {filledAt[f.name] ? clock(Math.max(0, Math.floor((filledAt[f.name] - startRef.current) / 1000))) : ""}
+                      ▶ {sources[f.name]?.t != null ? clock(Math.floor(sources[f.name].t as number)) : filledAt[f.name] ? clock(Math.max(0, Math.floor((filledAt[f.name] - startRef.current) / 1000))) : ""}
                     </button>
                   )}
                 </div>

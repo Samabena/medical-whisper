@@ -40,6 +40,15 @@ export interface LiveHandlers {
   onMetrics?: (m: TurnMetrics) => void;
   /** Mode discret (VOX-22.4) : l'agent se tait ("manuel") ou reprend la parole ("recap"). */
   onDiscreet?: (on: boolean, reason: string) => void;
+  /** Source des champs qui viennent d'être remplis ou modifiés (jamais d'audio). */
+  onFieldSource?: (champs: Record<string, FieldSource>) => void;
+}
+
+/** Fil de preuve (PROD-23.2) : phrase du médecin d'où vient la valeur, et son moment. */
+export interface FieldSource {
+  phrase: string;
+  t: number | null;
+  tour: number;
 }
 
 export interface TurnMetrics {
@@ -226,6 +235,9 @@ export async function startLive(
         // voix de l'agent encore en file (le serveur a déjà cessé d'envoyer son audio).
         flushAgentAudio();
         restoreVolume(); // la file est vide : la réponse suivante repart à plein volume
+        break;
+      case "field_source":
+        handlers.onFieldSource?.(msg.champs ?? {});
         break;
       case "discreet":
         handlers.onDiscreet?.(!!msg.on, String(msg.reason ?? ""));

@@ -143,6 +143,20 @@ l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
   Aucune donnée clinique : récupérez le résultat avec `get_result()` (étape 3).
 - **Complet** : ajoute `data` (formulaire final + corrections, ou champs modifiés).
 
+**Fil de preuve.** Dans `form.updated`, chaque champ modifié porte sa source : la phrase du
+médecin d'où vient la valeur, et son moment en secondes depuis l'ouverture de la session.
+L'audio n'est jamais transmis.
+
+```json
+"champs": { "temperature": { "valeur": 39, "confiance": "confiant",
+  "source": { "phrase": "Elle a 39 de fièvre depuis hier", "t": 42.3, "tour": 4 } } }
+```
+
+`source` vaut `null` si la valeur ne vient d'aucune phrase (cas rare). Pendant la session, le
+WebSocket envoie la même information à votre interface : `{ "type": "field_source", "champs": { … } }`.
+La réécoute du passage (`replay_request`) reste possible jusqu'au `final`, à partir de l'audio
+gardé en mémoire, qui est ensuite purgé.
+
 En-têtes : `X-VTF-Timestamp`, `X-VTF-Signature: v1=<hex>[,v1=<hex>]` = HMAC-SHA256 du secret sur
 `"{timestamp}.{corps brut}"`, `X-VTF-Event-Id`.
 

@@ -48,8 +48,12 @@ class SessionTranscript:
 
 
 def tag_source_turn(before: dict[str, FieldValue], state: FormState, turn: int) -> None:
-    """Marque `source_turn` sur les champs ajoutés ou modifiés depuis `before` (en place)."""
+    """Marque `source_turn` sur les champs ajoutés ou modifiés depuis `before` (en place).
+
+    Un champ inchangé garde son tour d'origine, même si l'extracteur l'a recréé sans."""
     for nom, fv in list(state.values.items()):
         ancien = before.get(nom)
         if ancien is None or (ancien.valeur, ancien.confiance) != (fv.valeur, fv.confiance):
             state.values[nom] = replace(fv, source_turn=turn)
+        elif fv.source_turn is None and ancien.source_turn is not None:
+            state.values[nom] = replace(fv, source_turn=ancien.source_turn)
