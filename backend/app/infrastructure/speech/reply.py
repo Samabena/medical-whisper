@@ -100,16 +100,27 @@ class _HistoryReply:
         message: dict[str, Any] = {"role": "user", "content": self._user_content(consigne, audio)}
         self._messages.append(message)
         morceaux: list[str] = []
+        complet = False
         try:
             async for bout in self._generate(self._messages):
                 morceaux.append(bout)
                 yield bout
+            complet = True
         finally:
             # L'audio ne sert qu'au tour courant : l'historique garde le texte seul (sinon
             # chaque requête renverrait tout l'audio de la session au GPU).
             message["content"] = consigne
-        if morceaux:
-            self._messages.append({"role": "assistant", "content": "".join(morceaux)})
+            if morceaux:
+                dit = "".join(morceaux)
+                if not complet:
+                    # VOX-22.5 : réplique coupée par le médecin. L'agent garde en mémoire ce
+                    # qu'il avait commencé, pour ne pas le reprendre mot pour mot.
+                    dit = dit.rstrip() + (
+                        " … (interrompu par le médecin)"
+                        if self.language is Language.FR
+                        else " … (interrupted by the doctor)"
+                    )
+                self._messages.append({"role": "assistant", "content": dit})
 
     async def opening(self) -> AsyncIterator[str]:
         amorce = amorce_ouverture(self.language)
