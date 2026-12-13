@@ -2,7 +2,7 @@
 // (clé API → session → jeton éphémère → WebSocket), exactement comme une plateforme cliente.
 // UI-20.5 — Démo sans micro : un enregistrement peut être rejoué dans la session.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { integrationApi } from "../api/client";
+import { integrationApi, type SessionMode } from "../api/client";
 import type { FieldDef } from "../api/types";
 import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics } from "../live/liveClient";
 import { decodeTo16k, streamPcm } from "../demo/replayFile";
@@ -10,6 +10,12 @@ import "../demo/demo.css";
 
 /** Nom de l'assistante affiché pendant la démo (persona provisoire, voix en cours de création). */
 const ASSISTANTE = "Awa";
+
+const MODES: { id: SessionMode; label: string; aide: string }[] = [
+  { id: "guide", label: "Guidé", aide: `${ASSISTANTE} converse avec vous et vous demande ce qui manque.` },
+  { id: "ambiant", label: "Ambiant", aide: `${ASSISTANTE} écoute la consultation en silence et prend la parole au récapitulatif.` },
+  { id: "dictee", label: "Dictée", aide: `Vous dictez ; ${ASSISTANTE} remplit le formulaire et ne pose que les questions utiles.` },
+];
 const KEY_STORAGE = "djeli-demo-key";
 
 type Status = "setup" | "connecting" | "live" | "confirming" | "done";
@@ -55,6 +61,7 @@ export function DemoPage() {
   const [alerts, setAlerts] = useState<CoherenceAlert[]>([]);
   const [recap, setRecap] = useState<string | null>(null);
   const [discreet, setDiscreet] = useState(false);
+  const [mode, setMode] = useState<SessionMode>("guide");
   const discreetRef = useRef(false);
   const [finalStatut, setFinalStatut] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -116,7 +123,7 @@ export function DemoPage() {
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
     setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setThinking(false); setSpeaking(false); setElapsed(0);
     try {
-      const info = await integrationApi.createSession(apiKey.trim(), formId);
+      const info = await integrationApi.createSession(apiKey.trim(), formId, mode);
       setTitre(info.form_schema.titre || formId);
       setFields(info.form_schema.fields || []);
       startRef.current = Date.now();
@@ -255,6 +262,21 @@ export function DemoPage() {
                   {forms.map((f) => <option key={f.form_id} value={f.form_id}>{f.titre}</option>)}
                 </select>
               </div>
+            )}
+            {forms.length > 0 && (
+              <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend className="dj-label">Mode</legend>
+                <div className="dj-row" role="radiogroup">
+                  {MODES.map((m) => (
+                    <button key={m.id} type="button" role="radio" aria-checked={mode === m.id}
+                      className={`dj-btn ${mode === m.id ? "dj-btn-dark" : "dj-btn-ghost"}`}
+                      title={m.aide} onClick={() => setMode(m.id)}>
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="dj-note">{MODES.find((m) => m.id === mode)?.aide}</p>
+              </fieldset>
             )}
             <div className="dj-row">
               <button type="button" className="dj-btn dj-btn-primary" onClick={() => void start(true)} disabled={!formId || status === "connecting"}>

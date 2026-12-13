@@ -50,6 +50,14 @@ class SessionStatus(str, Enum):
     CLOSED = "closed"        # fermée (déconnexion / abandon)
 
 
+class SessionMode(str, Enum):
+    """Comportement de l'agent pendant la collecte (PROD-23.1). Au récap, l'agent parle toujours."""
+
+    GUIDE = "guide"      # conversation : l'agent répond, relance et pose ses questions
+    AMBIANT = "ambiant"  # consultation : l'agent écoute en silence jusqu'au récap
+    DICTEE = "dictee"    # le médecin dicte : pas de conversation, questions en fin de dictée
+
+
 class WebhookMode(str, Enum):
     """Contenu des webhooks d'un compte (EPIC 16).
 

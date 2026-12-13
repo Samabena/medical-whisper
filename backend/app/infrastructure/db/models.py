@@ -85,6 +85,8 @@ class LiveSessionORM(Base):
     practitioner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     nb_epellations: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     nb_corrections: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # PROD-23.1 : mode de l'agent (guide, ambiant, dictee).
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="guide", server_default="guide")
 
 
 class UsageRecordORM(Base):

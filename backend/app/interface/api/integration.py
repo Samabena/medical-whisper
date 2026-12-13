@@ -22,6 +22,7 @@ from app.application.ports.repositories import FormRepo, SessionRepo, UsageRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, UsageRecord
+from app.domain.value_objects import SessionMode
 from app.infrastructure.config import Settings
 from app.interface import deps
 
@@ -32,10 +33,14 @@ class CreerSessionRequete(BaseModel):
     form_id: str
     # Pseudonyme opaque du médecin (lexique propre à chaque médecin, INNO-19.2). Jamais un nom.
     practitioner_id: str | None = None
+    # PROD-23.1 : « guide » (conversation, défaut), « ambiant » (écoute silencieuse jusqu'au
+    # récap) ou « dictee » (le médecin dicte, questions en fin de dictée).
+    mode: SessionMode = SessionMode.GUIDE
 
 
 class CreerSessionReponse(BaseModel):
     session_id: str
+    mode: SessionMode
     ws_url: str
     token: str
     language: str
@@ -79,11 +84,12 @@ async def creer_session(
     config: Settings = Depends(deps.settings),
 ) -> CreerSessionReponse:
     uc = StartLiveSession(forms, sessions, tokens, config.session_token_ttl_seconds)
-    res = await uc.execute(account, body.form_id, body.practitioner_id)
+    res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).
     await usage.record(UsageRecord(account_id=account.id, endpoint="session_create"))
     return CreerSessionReponse(
         session_id=res.session_id,
+        mode=body.mode,
         ws_url=_ws_url(request, res.session_id),
         token=res.token,
         language=res.language,

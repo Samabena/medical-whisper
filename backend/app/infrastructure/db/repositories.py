@@ -163,6 +163,7 @@ class SqlSessionRepo:
             practitioner_id=session.practitioner_id,
             nb_epellations=session.nb_epellations,
             nb_corrections=session.nb_corrections,
+            mode=session.mode.value,
         )
         self._s.add(orm)
         await self._s.commit()

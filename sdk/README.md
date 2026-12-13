@@ -83,6 +83,19 @@ qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans at
 serveur. Remettez le volume si `interrupted` n'arrive pas dans les 700 ms (toux, bruit). La
 console de démo (`frontend/src/live/liveClient.ts`) fait exactement cela.
 
+### Trois modes de session
+
+Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` ou
+`createSession(formId, "ambiant")`.
+
+| `mode` | Pour | Comportement de l'agent |
+|---|---|---|
+| `guide` (défaut) | téléconsultation, visite | il converse, relance et demande ce qui manque |
+| `ambiant` | consultation en cabinet | il écoute en silence (mode discret dès l'ouverture) et parle au récapitulatif |
+| `dictee` | compte rendu dicté | pas de conversation ni d'accusé ; seulement les questions ciblées (champ manquant ou douteux) |
+
+Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
+
 ### Mode discret (messages `discreet`)
 
 Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent

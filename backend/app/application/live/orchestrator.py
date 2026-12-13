@@ -99,7 +99,7 @@ from app.domain.entities import (
     FormState,
     LiveSession,
 )
-from app.domain.value_objects import Confidence, Language, SessionStatus, TermSource
+from app.domain.value_objects import Confidence, Language, SessionMode, SessionStatus, TermSource
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +244,12 @@ class RunLiveDialogue:
         # Mode discret (VOX-22.4) : le médecin parle avec le patient ; l'agent se tait,
         # le formulaire continue de se remplir à l'écran, la parole revient au récap.
         discret = {"on": False}
+        # Mode de session (PROD-23.1). Dictée : pas de conversation libre ni d'accusé, mais les
+        # questions ciblées (champ manquant ou douteux) restent posées aux pauses.
+        dictee = session.mode is SessionMode.DICTEE
+
+        def conversation_off() -> bool:
+            return discret["on"] or dictee
 
         def user_speaking() -> bool:
             recent = time.monotonic() - user_voice["last"] < self._speech_hold_s
@@ -502,8 +508,13 @@ class RunLiveDialogue:
         async def push_context() -> None:
             """Pousse l'état du formulaire au LLM agent (message système glissant)."""
             if isinstance(agent, ContextAwareSession):
-                # En mode discret, la phase « discret » coupe l'auto-réponse de l'agent.
-                vue = "discret" if discret["on"] and phase["v"] == "collecte" else phase["v"]
+                # En mode discret ou en dictée, une phase autre que « collecte » coupe
+                # l'auto-réponse (conversation libre) de l'agent.
+                vue = phase["v"]
+                if vue == "collecte" and discret["on"]:
+                    vue = "discret"
+                elif vue == "collecte" and dictee:
+                    vue = "dictee"
                 await agent.update_context(build_dialogue_context(form, state, langue), phase=vue)
 
         async def set_discreet(on: bool, reason: str) -> None:
@@ -750,7 +761,7 @@ class RunLiveDialogue:
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
             timing.endpoint()
-            if self._backchannel_on and not discret["on"]:
+            if self._backchannel_on and not conversation_off():
                 await conn.send_json({"type": "backchannel", "text": self._backchannel_text})
                 self._metric_observe("backchannel_latency_ms", 0.0)
                 self._metric_incr("backchannel")
@@ -845,7 +856,7 @@ class RunLiveDialogue:
                         if (
                             phase_avant == "collecte"
                             and phase["v"] == "collecte"
-                            and not discret["on"]
+                            and not conversation_off()
                             and isinstance(agent, TextDrivenSession)
                         ):
                             await agent.send_user_text(texte)
@@ -927,6 +938,11 @@ class RunLiveDialogue:
                         await close_after_fallback()
                         return
 
+        if session.mode is SessionMode.AMBIANT:
+            # Ambiant : l'agent écoute la consultation en silence ; il parle au récap.
+            await set_discreet(True, "ambiant")
+        elif dictee:
+            await push_context()  # l'agent sait dès le 1er tour qu'il ne converse pas
         t_in = asyncio.create_task(from_client())
         t_out = asyncio.create_task(from_agent())
         # `done` posé par n'importe qui (ex. délai du message de secours) termine la session.

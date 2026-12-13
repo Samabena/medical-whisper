@@ -7,15 +7,15 @@ import asyncio
 from app.application.live.connection import AudioFrame, Control
 from app.application.live.orchestrator import RunLiveDialogue
 from app.domain.entities import LiveSession
-from app.domain.value_objects import Language
+from app.domain.value_objects import Language, SessionMode
 from app.infrastructure.results.memory_store import InMemorySessionResultStore
 from tests.fakes import InMemorySessionRepo
 from tests.test_sandwich import FakeConnection, FakeExtractor, _form, _sandwich
 
 
-async def _dialogue(inbound, utterances, *, attente: float | None = None):
+async def _dialogue(inbound, utterances, *, attente: float | None = None, mode=SessionMode.GUIDE):
     form = _form()
-    session = LiveSession(account_id=1, form_id="consult")
+    session = LiveSession(account_id=1, form_id="consult", mode=mode)
     sessions = InMemorySessionRepo()
     await sessions.add(session)
     agent = _sandwich(utterances, ["RÉPONSE LLM"])
@@ -68,3 +68,34 @@ async def test_sans_mode_discret_l_agent_repond():
     )
     agent = [m["text"] for m in msgs if m["type"] == "transcript" and m["speaker"] == "agent"]
     assert "RÉPONSE LLM" in " ".join(agent)
+
+
+# --- PROD-23.1 : modes de session -------------------------------------------------------
+def _agent_dit(msgs) -> str:
+    return " ".join(m["text"] for m in msgs if m["type"] == "transcript" and m["speaker"] == "agent")
+
+
+async def test_mode_ambiant_silencieux_des_l_ouverture_jusqu_au_recap():
+    msgs = await _dialogue(
+        [AudioFrame(b"\x01\x02"), Control({"type": "end_turn"}), Control({"type": "end_turn"}),
+         Control({"type": "end_turn"})],
+        ["Asseyez-vous, madame", "le patient s'appelle Martin", "oui c'est bon"],
+        mode=SessionMode.AMBIANT,
+    )
+    assert msgs[0] == {"type": "discreet", "on": True, "reason": "ambiant"}
+    assert "RÉPONSE LLM" not in _agent_dit(msgs)
+    assert {"type": "discreet", "on": False, "reason": "recap"} in msgs
+    assert next(m for m in msgs if m["type"] == "final")["statut"] == "termine"
+
+
+async def test_mode_dictee_sans_conversation_ni_accuse():
+    msgs = await _dialogue(
+        [AudioFrame(b"\x01\x02"), Control({"type": "end_turn"})],
+        ["Patient de quarante ans, toux sèche"],
+        attente=0.3,
+        mode=SessionMode.DICTEE,
+    )
+    types = [m["type"] for m in msgs]
+    assert "RÉPONSE LLM" not in _agent_dit(msgs)
+    assert "backchannel" not in types
+    assert "discreet" not in types  # la dictée n'est pas le mode discret

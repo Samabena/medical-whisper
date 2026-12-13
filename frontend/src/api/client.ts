@@ -142,12 +142,15 @@ export const formsApi = {
 };
 
 // --- Intégration (test live, via clé API d'un compte) ---------------------
+/** PROD-23.1 : guidé (conversation), ambiant (écoute silencieuse), dictée. */
+export type SessionMode = "guide" | "ambiant" | "dictee";
+
 export const integrationApi = {
-  createSession: (apiKey: string, formId: string): Promise<SessionInfo> =>
+  createSession: (apiKey: string, formId: string, mode: SessionMode = "guide"): Promise<SessionInfo> =>
     fetch("/v1/integration/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-      body: JSON.stringify({ form_id: formId }),
+      body: JSON.stringify({ form_id: formId, mode }),
     }).then(parse),
   listForms: (apiKey: string): Promise<{ form_id: string; titre: string }[]> =>
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),

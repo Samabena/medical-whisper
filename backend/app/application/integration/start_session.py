@@ -14,7 +14,7 @@ from app.application.ports.repositories import FormRepo, SessionRepo
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, LiveSession
 from app.domain.errors import NotFoundError
-from app.domain.value_objects import SessionStatus
+from app.domain.value_objects import SessionMode, SessionStatus
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,11 @@ class StartLiveSession:
         self._ttl = ttl_seconds
 
     async def execute(
-        self, account: Account, form_id: str, practitioner_id: str | None = None
+        self,
+        account: Account,
+        form_id: str,
+        practitioner_id: str | None = None,
+        mode: SessionMode = SessionMode.GUIDE,
     ) -> StartLiveSessionResult:
         form = await self._forms.get(account.id, form_id)
         if form is None:
@@ -53,6 +57,7 @@ class StartLiveSession:
             statut=SessionStatus.PENDING,
             expires_at=expires_at,
             practitioner_id=practitioner_id or None,  # pseudonyme validé par le domaine
+            mode=mode,
         )
         await self._sessions.add(session)
 
