@@ -71,6 +71,18 @@ Le premier message reçu sur le WebSocket annonce le mode d'écoute :
   parole et l'agent se couperait lui-même. `startLiveSession` le fait déjà.
 - `startLiveSession` streame déjà en continu : il fonctionne dans les deux modes.
 
+### Interruption par le médecin (message `interrupted`)
+
+Quand le médecin reprend la parole pendant que l'agent parle, le serveur arrête la réplique en
+cours, cesse d'envoyer son audio et envoie `{ "type": "interrupted" }`. Votre lecteur doit
+alors **vider sa file audio** : sinon les phrases déjà reçues continuent de jouer par-dessus
+le médecin.
+
+Pour une coupure perçue en moins de 100 ms, baissez aussi la voix de l'agent localement dès
+qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans attendre le
+serveur. Remettez le volume si `interrupted` n'arrive pas dans les 700 ms (toux, bruit). La
+console de démo (`frontend/src/live/liveClient.ts`) fait exactement cela.
+
 ### Latence de chaque réponse (message `metrics`)
 
 Juste avant le premier son de chaque réponse, le serveur envoie le budget de latence du tour :

@@ -153,6 +153,20 @@ class SpeakDirectSession(Protocol):
 
 
 @runtime_checkable
+class InterruptibleSession(Protocol):
+    """Session dont la réplique en cours peut être ABANDONNÉE (barge-in, VOX-22.1).
+
+    Sans cette capacité, l'orchestrateur ne fait que taire l'audio : l'agent continue de
+    générer et de synthétiser la réplique interrompue, ce qui retarde la réponse à ce que
+    l'utilisateur vient de dire. L'agent qui l'implémente arrête la réplique au plus vite
+    et émet `AgentTurnEnd` (l'orchestrateur réactive alors l'audio de la réplique suivante).
+    """
+
+    async def interrupt(self) -> None:
+        ...
+
+
+@runtime_checkable
 class SpellingModeSession(Protocol):
     """Session dont le STT peut passer en consigne « lettres seulement » (LIVE-17.3).
 

@@ -83,6 +83,7 @@ from app.application.ports.speech_agent import (
     AudioChunk,
     Backchannel,
     ContextAwareSession,
+    InterruptibleSession,
     SpeakDirectSession,
     SpeechEndpoint,
     SpellingModeSession,
@@ -800,6 +801,10 @@ class RunLiveDialogue:
                             self._metric_incr("barge_in")
                             logger.info("Barge-in : parole détectée (VAD) → coupure de l'agent")
                             await conn.send_json({"type": "interrupted"})
+                            if isinstance(agent, InterruptibleSession):
+                                # VOX-22.1 : la réplique coupée n'est plus générée ni
+                                # synthétisée ; la réponse au médecin ne l'attend pas.
+                                await agent.interrupt()
                     else:
                         voiced["n"] = 0
                     await agent.send_audio(msg.data)

@@ -93,6 +93,36 @@ export async function startLive(
     speaking = v;
     handlers.onAgentSpeaking?.(v);
   };
+  // VOX-22.1 — Baisse immédiate : dès qu'une trame micro est voisée pendant que l'agent parle,
+  // sa voix tombe à 15 % sans attendre le serveur (~1 trame, < 100 ms). Le message `interrupted`
+  // confirme et vide la file ; sans confirmation (bruit, toux), le volume revient.
+  let playGain: GainNode | null = null;
+  let duckTimer: ReturnType<typeof setTimeout> | null = null;
+  const DUCK_LEVEL = 0.15;
+  const DUCK_CONFIRM_MS = 700;
+  const BARGE_IN_RMS = 900; // = BARGE_IN_RMS_THRESHOLD côté serveur
+  const ensurePlayCtx = (): AudioContext => {
+    if (!playCtx) {
+      playCtx = new AudioContext();
+      playGain = playCtx.createGain();
+      playGain.connect(playCtx.destination);
+    }
+    if (playCtx.state === "suspended") void playCtx.resume();
+    return playCtx;
+  };
+  const setVolume = (v: number, tau: number) => {
+    if (playCtx && playGain) playGain.gain.setTargetAtTime(v, playCtx.currentTime, tau);
+  };
+  const restoreVolume = () => {
+    if (duckTimer) clearTimeout(duckTimer);
+    duckTimer = null;
+    setVolume(1, 0.05);
+  };
+  const duckAgent = () => {
+    if (duckTimer || !speaking) return;
+    setVolume(DUCK_LEVEL, 0.01);
+    duckTimer = setTimeout(restoreVolume, DUCK_CONFIRM_MS);
+  };
   const flushAgentAudio = () => {
     audioGen++;
     for (const s of scheduled) {
@@ -112,17 +142,16 @@ export async function startLive(
     const usable = data.byteLength - (data.byteLength % 2);
     if (usable <= 0) return;
     const pcm = new Int16Array(data, 0, usable / 2);
-    if (!playCtx) playCtx = new AudioContext();
-    if (playCtx.state === "suspended") void playCtx.resume();
+    const ctx = ensurePlayCtx();
     const gen = audioGen;
-    const buf = playCtx.createBuffer(1, pcm.length, PIPER_RATE);
+    const buf = ctx.createBuffer(1, pcm.length, PIPER_RATE);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
     if (gen !== audioGen) return; // un flush (barge-in) est survenu entre-temps
-    const src = playCtx.createBufferSource();
+    const src = ctx.createBufferSource();
     src.buffer = buf; // AudioContext rééchantillonne 22050 → taux matériel automatiquement
-    src.connect(playCtx.destination);
-    const now = playCtx.currentTime;
+    src.connect(playGain ?? ctx.destination);
+    const now = ctx.currentTime;
     const start = Math.max(now, nextPlayTime);
     src.start(start);
     nextPlayTime = start + buf.duration;
@@ -192,6 +221,7 @@ export async function startLive(
         // Barge-in serveur : l'utilisateur a repris la parole. On coupe immédiatement la
         // voix de l'agent encore en file (le serveur a déjà cessé d'envoyer son audio).
         flushAgentAudio();
+        restoreVolume(); // la file est vide : la réponse suivante repart à plein volume
         break;
       case "metrics":
         handlers.onMetrics?.(msg as TurnMetrics);
@@ -303,7 +333,9 @@ export async function startLive(
           buf[k] = Math.max(-1, Math.min(1, out[k])) * 0x7fff;
         }
         if (!buf.length) return;
-        if (handlers.onMicLevel) handlers.onMicLevel(Math.min(1, rms16(buf) / 4000));
+        const level = rms16(buf);
+        if (handlers.onMicLevel) handlers.onMicLevel(Math.min(1, level / 4000));
+        if (speaking && level >= BARGE_IN_RMS) duckAgent(); // même seuil que le serveur
         if (serverVad) {
           // Le VAD du serveur (Silero) a besoin du flux complet, silences compris : pas de
           // filtrage, pas de end_turn automatique. Le contexte glissant en attente part d'abord.
@@ -364,6 +396,8 @@ export async function startLive(
   }
 
   const cleanup = () => {
+    if (duckTimer) clearTimeout(duckTimer);
+    duckTimer = null;
     processor?.disconnect();
     stream?.getTracks().forEach((t) => t.stop());
     ctx?.close();

@@ -87,6 +87,8 @@ class SandwichSpeechSession:
         self._filler_pcm: list[tuple[str, bytes]] = []  # amorces pré-synthétisées
         self._filler_next = 0
         self._warm: asyncio.Task | None = None
+        self._courant: asyncio.Task | None = None  # réplique en cours (VOX-22.1)
+        self._abandon: asyncio.Task | None = None  # réplique interrompue volontairement
         if self.fillers and self.filler_delay_ms > 0:
             self._warm = asyncio.create_task(self._prepare_fillers())
         self._pump = asyncio.create_task(self._pump_stt())
@@ -132,12 +134,29 @@ class SandwichSpeechSession:
                 if amorce and self.fillers and self.filler_delay_ms > 0
                 else None
             )
+            courant = asyncio.create_task(self._dire_phrases(source, son))
+            self._courant = courant
             try:
-                await self._dire_phrases(source, son)
+                await courant
+            except asyncio.CancelledError:
+                if self._abandon is not courant:
+                    raise  # fermeture de la session, pas une interruption
+                # Barge-in (VOX-22.1) : LLM et TTS arrêtés ; la fin de tour réactive l'audio
+                # côté orchestrateur pour la réponse à ce que l'utilisateur vient de dire.
+                logger.info("Réplique abandonnée : l'utilisateur a repris la parole")
+                await self._out.put(AgentTurnEnd())
             finally:
+                self._courant = None
                 son.set()
                 if guet is not None and not guet.done():
                     guet.cancel()
+
+    async def interrupt(self) -> None:
+        """Abandonne la réplique en cours (génération et synthèse), s'il y en a une."""
+        courant = self._courant
+        if courant is not None and not courant.done():
+            self._abandon = courant
+            courant.cancel()
 
     async def _dire_phrases(self, source: AsyncIterator[str], son: asyncio.Event) -> None:
         """Corps de `_dire`, appelé sous `_reply_lock`."""
