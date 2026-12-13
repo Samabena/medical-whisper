@@ -21,7 +21,7 @@ from app.application.integration.start_session import StartLiveSession
 from app.application.ports.repositories import FormRepo, SessionRepo, UsageRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.token_service import EphemeralTokenPort
-from app.domain.entities import Account, UsageRecord
+from app.domain.entities import Account, ApiKey, UsageRecord
 from app.domain.value_objects import SessionMode
 from app.infrastructure.config import Settings
 from app.interface import deps
@@ -44,6 +44,7 @@ class CreerSessionReponse(BaseModel):
     session_id: str
     mode: SessionMode
     voice: str
+    sandbox: bool = False  # API-24.3 : session ouverte avec une clé de test
     ws_url: str
     token: str
     language: str
@@ -80,6 +81,7 @@ async def creer_session(
     body: CreerSessionRequete,
     request: Request,
     account: Account = Depends(deps.current_account),
+    cle: ApiKey = Depends(deps.current_api_key),
     forms: FormRepo = Depends(deps.form_repo),
     sessions: SessionRepo = Depends(deps.session_repo),
     tokens: EphemeralTokenPort = Depends(deps.token_service),
@@ -91,15 +93,18 @@ async def creer_session(
     uc = StartLiveSession(
         forms, sessions, tokens, config.session_token_ttl_seconds, catalogue, audit,
         active_window_s=config.session_active_window_seconds,
+        sandbox_per_day=config.sandbox_sessions_per_day,
     )
     voix = body.voice or catalogue.default
-    res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode, voix)
+    res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode, voix,
+                           sandbox=cle.sandbox)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).
     await usage.record(UsageRecord(account_id=account.id, endpoint="session_create"))
     return CreerSessionReponse(
         session_id=res.session_id,
         mode=body.mode,
         voice=voix,
+        sandbox=cle.sandbox,
         ws_url=_ws_url(request, res.session_id),
         token=res.token,
         language=res.language,

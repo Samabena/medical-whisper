@@ -124,6 +124,8 @@ class ApiKey:
     key_hash: str    # SHA-256 de la clé en clair
     label: str = "Clé principale"
     actif: bool = True
+    # API-24.3 : clé de test (sessions marquées sandbox, plafond séparé, créée en libre-service).
+    sandbox: bool = False
     id: int | None = None
     cree_a: datetime = field(default_factory=_now)
 
@@ -145,6 +147,7 @@ class LiveSession:
     nb_corrections: int = 0
     mode: SessionMode = SessionMode.GUIDE  # PROD-23.1
     voice: str | None = None  # API-24.1 : identifiant du catalogue de voix publiques
+    sandbox: bool = False  # API-24.3 : session ouverte avec une clé de test
 
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:

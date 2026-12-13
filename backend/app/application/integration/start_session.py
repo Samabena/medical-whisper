@@ -39,6 +39,7 @@ class StartLiveSession:
         voices: VoiceCatalog | None = None,
         audit: AuditRepo | None = None,
         active_window_s: int = 4 * 3600,
+        sandbox_per_day: int = 50,
     ) -> None:
         self._forms = forms
         self._sessions = sessions
@@ -47,6 +48,7 @@ class StartLiveSession:
         self._voices = voices
         self._audit = audit
         self._fenetre_active = active_window_s
+        self._sandbox_jour = sandbox_per_day
 
     async def execute(
         self,
@@ -55,6 +57,7 @@ class StartLiveSession:
         practitioner_id: str | None = None,
         mode: SessionMode = SessionMode.GUIDE,
         voice: str | None = None,
+        sandbox: bool = False,
     ) -> StartLiveSessionResult:
         form = await self._forms.get(account.id, form_id)
         if form is None:
@@ -62,7 +65,10 @@ class StartLiveSession:
         if voice and self._voices is not None and voice not in self._voices:
             raise ValidationError(f"Voix {voice!r} inconnue : voir GET /v1/voices.")
         now = datetime.now(tz=timezone.utc)
-        await self._verifier_quotas(account, now)
+        if sandbox:
+            await self._verifier_plafond_sandbox(account, now)
+        else:
+            await self._verifier_quotas(account, now)
 
         expires_at = now + timedelta(seconds=self._ttl)
         session = LiveSession(
@@ -73,10 +79,11 @@ class StartLiveSession:
             practitioner_id=practitioner_id or None,  # pseudonyme validé par le domaine
             mode=mode,
             voice=voice or None,
+            sandbox=sandbox,
         )
         await self._sessions.add(session)
-        await self._journal(account.id, "session.created", session.id,
-                            form_id=form_id, mode=mode.value, voice=voice or None)
+        await self._journal(account.id, "session.created", session.id, form_id=form_id,
+                            mode=mode.value, voice=voice or None, sandbox=sandbox)
 
         jeton = self._tokens.mint(session.id, self._ttl)
         langue = (form.langue or account.langue).value
@@ -95,18 +102,28 @@ class StartLiveSession:
         q_jour = account.quota_sessions_jour
         if q_jour is not None:
             minuit = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if await self._sessions.count_created_since(account.id, minuit) >= q_jour:
+            if await self._sessions.count_created_since(account.id, minuit, sandbox=False) >= q_jour:
                 await self._journal(account.id, "session.refused", raison="quota_jour", limite=q_jour)
                 raise QuotaExceededError(
                     f"Quota journalier atteint ({q_jour} sessions par jour) ; remise à zéro à minuit UTC."
                 )
         q_simul = account.max_sessions_simultanees
         if q_simul is not None:
-            if await self._sessions.count_open(account.id, now, self._fenetre_active) >= q_simul:
+            if await self._sessions.count_open(account.id, now, self._fenetre_active, sandbox=False) >= q_simul:
                 await self._journal(account.id, "session.refused", raison="simultanees", limite=q_simul)
                 raise QuotaExceededError(
                     f"Trop de sessions ouvertes en même temps (limite {q_simul})."
                 )
+
+    async def _verifier_plafond_sandbox(self, account: Account, now: datetime) -> None:
+        """API-24.3 : les clés de test ne consomment pas les quotas de production mais ont
+        leur propre plafond journalier (le GPU reste partagé)."""
+        minuit = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if await self._sessions.count_created_since(account.id, minuit, sandbox=True) >= self._sandbox_jour:
+            await self._journal(account.id, "session.refused", raison="plafond_sandbox", limite=self._sandbox_jour)
+            raise QuotaExceededError(
+                f"Plafond sandbox atteint ({self._sandbox_jour} sessions de test par jour)."
+            )
 
     async def _journal(self, account_id: int, action: str, cible: str = "", **details) -> None:
         if self._audit is not None:

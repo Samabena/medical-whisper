@@ -93,12 +93,14 @@ def create_app() -> FastAPI:
         admin_webhooks,
         integration,
         ops,
+        portal,
         public,
     )
     from app.interface.ws import live
 
     app.include_router(integration.router)
     app.include_router(public.router)
+    app.include_router(portal.router)
     app.include_router(admin.router)
     app.include_router(admin_accounts.router)
     app.include_router(admin_webhooks.router)

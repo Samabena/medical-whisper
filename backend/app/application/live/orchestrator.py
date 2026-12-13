@@ -441,6 +441,7 @@ class RunLiveDialogue:
                 await self._events.session_finished(
                     session.id, session.account_id, form.form_id, statut,
                     form_state_to_dict(state), corrections_to_dicts(corrections),
+                    sandbox=session.sandbox,
                 )
             except Exception as exc:  # noqa: BLE001 — un webhook ne casse jamais le live
                 logger.warning("Webhook de fin de session non publié : %s", exc)
@@ -484,7 +485,8 @@ class RunLiveDialogue:
             seq["n"] += 1
             try:
                 await self._events.form_updated(
-                    session.id, session.account_id, form.form_id, changes, seq["n"]
+                    session.id, session.account_id, form.form_id, changes, seq["n"],
+                    sandbox=session.sandbox,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Webhook form.updated non publié : %s", exc)

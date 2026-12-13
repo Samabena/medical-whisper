@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, true
 
 from app.domain.entities import (
     Account,
@@ -85,6 +85,7 @@ class SqlApiKeyRepo:
             key_hash=key.key_hash,
             actif=key.actif,
             cree_a=key.cree_a,
+            sandbox=key.sandbox,
         )
         self._s.add(orm)
         await self._s.commit()
@@ -170,6 +171,7 @@ class SqlSessionRepo:
             nb_corrections=session.nb_corrections,
             mode=session.mode.value,
             voice=session.voice,
+            sandbox=session.sandbox,
         )
         self._s.add(orm)
         await self._s.commit()
@@ -190,15 +192,22 @@ class SqlSessionRepo:
         await self._s.commit()
         return session
 
-    async def count_created_since(self, account_id: int, since: datetime) -> int:
+    async def count_created_since(
+        self, account_id: int, since: datetime, sandbox: bool | None = None
+    ) -> int:
         q = select(func.count(LiveSessionORM.id)).where(
             LiveSessionORM.account_id == account_id, LiveSessionORM.cree_a >= since
         )
+        if sandbox is not None:
+            q = q.where(LiveSessionORM.sandbox == sandbox)
         return int((await self._s.execute(q)).scalar_one())
 
-    async def count_open(self, account_id: int, now: datetime, active_window_s: int) -> int:
+    async def count_open(
+        self, account_id: int, now: datetime, active_window_s: int, sandbox: bool | None = None
+    ) -> int:
         q = select(func.count(LiveSessionORM.id)).where(
             LiveSessionORM.account_id == account_id,
+            true() if sandbox is None else LiveSessionORM.sandbox == sandbox,
             or_(
                 and_(LiveSessionORM.statut == SessionStatus.PENDING.value,
                      LiveSessionORM.expires_at > now),
@@ -207,6 +216,13 @@ class SqlSessionRepo:
             ),
         )
         return int((await self._s.execute(q)).scalar_one())
+
+    async def list_recent(self, account_id: int, limit: int = 50) -> list[LiveSession]:
+        q = (
+            select(LiveSessionORM).where(LiveSessionORM.account_id == account_id)
+            .order_by(LiveSessionORM.cree_a.desc()).limit(limit)
+        )
+        return [m.session_to_domain(o) for o in (await self._s.execute(q)).scalars().all()]
 
     async def practitioner_stats(self, account_id: int) -> list[dict]:
         q = (

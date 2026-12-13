@@ -156,6 +156,51 @@ export const integrationApi = {
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),
 };
 
+// --- Portail développeurs (API-24.3) : authentifié par la clé API de la plateforme ----
+export interface PortalKey {
+  id: number; label: string; cle_masquee: string; sandbox: boolean; actif: boolean;
+  cree_a: string; courante: boolean; cle_en_clair?: string;
+}
+export interface PortalOverview {
+  compte: { nom: string; langue: string };
+  cle: PortalKey;
+  quotas: { sessions_par_jour: number | null; sessions_simultanees: number | null; sandbox_par_jour: number };
+  aujourd_hui: { sessions: number; sessions_sandbox: number; ouvertes: number };
+  webhooks_disponibles: boolean;
+}
+export interface PortalSession {
+  session_id: string; form_id: string; statut: string; mode: SessionMode; voice: string | null;
+  sandbox: boolean; cree_a: string; epellations: number; corrections: number;
+}
+export interface PortalDelivery {
+  event_id: string; event_type: string; session_id: string | null; statut: string;
+  tentatives: number; derniere_erreur: string; cree_a: string;
+}
+export interface PortalAuditEvent {
+  id: number; at: string; action: string; acteur: string; cible: string; details: Record<string, unknown>;
+}
+const keyFetch = (apiKey: string, path: string, init: RequestInit = {}) =>
+  fetch(path, {
+    ...init,
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey, ...(init.headers || {}) },
+  }).then(parse);
+export const portalApi = {
+  overview: (k: string): Promise<PortalOverview> => keyFetch(k, "/v1/portal/overview"),
+  keys: (k: string): Promise<PortalKey[]> => keyFetch(k, "/v1/portal/keys"),
+  createSandboxKey: (k: string, label: string): Promise<PortalKey> =>
+    keyFetch(k, "/v1/portal/keys", { method: "POST", body: JSON.stringify({ label }) }),
+  revokeKey: (k: string, id: number): Promise<PortalKey> =>
+    keyFetch(k, `/v1/portal/keys/${id}`, { method: "DELETE" }),
+  sessions: (k: string): Promise<PortalSession[]> => keyFetch(k, "/v1/sessions?limit=20"),
+  webhook: (k: string): Promise<{ hote: string; events: string[]; mode: string; actif: boolean } | null> =>
+    keyFetch(k, "/v1/webhook"),
+  deliveries: (k: string): Promise<PortalDelivery[]> => keyFetch(k, "/v1/webhook/deliveries?limit=30"),
+  testWebhook: (k: string): Promise<{ event_id: string }> => keyFetch(k, "/v1/webhook/test", { method: "POST" }),
+  replay: (k: string, eventId: string): Promise<{ event_id: string }> =>
+    keyFetch(k, `/v1/webhook/deliveries/${eventId}/replay`, { method: "POST" }),
+  audit: (k: string): Promise<{ events: PortalAuditEvent[] }> => keyFetch(k, "/v1/audit?limit=50"),
+};
+
 // --- Webhooks (EPIC 16) ----------------------------------------------------
 const wh = (accountId: number) => `/admin/api/accounts/${accountId}/webhook`;
 export const webhooksApi = {

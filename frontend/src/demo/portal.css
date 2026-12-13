@@ -1,0 +1,25 @@
+/* API-24.3 — Portail développeurs : mêmes couleurs que la console (.dj de demo.css). */
+.djp-tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 12px 24px 0; }
+.djp-tab { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--trait); background: var(--papier); color: var(--encre); font-weight: 600; font-size: 14px; }
+.djp-tab[aria-selected="true"] { background: var(--encre); color: var(--ivoire); border-color: var(--encre); }
+.djp-body { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 18px; max-width: 1100px; width: 100%; box-sizing: border-box; }
+.djp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.djp-stat { background: var(--papier); border: 1px solid var(--trait); border-radius: 16px; padding: 16px; }
+.djp-stat .n { font-family: "Bricolage Grotesque", sans-serif; font-size: 30px; font-weight: 700; }
+.djp-stat .l { font-size: 13px; color: var(--doux); }
+.djp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.djp-table th { text-align: left; font-size: 12px; color: var(--doux); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--trait); }
+.djp-table td { padding: 10px; border-bottom: 1px solid var(--sable); vertical-align: top; }
+.djp-table code, .djp-mono { font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 12.5px; }
+.djp-scroll { overflow-x: auto; }
+.djp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; counter-reset: etape; }
+.djp-steps > li { background: var(--papier); border: 1px solid var(--trait); border-radius: 18px; padding: 18px 20px 18px 64px; position: relative; counter-increment: etape; display: flex; flex-direction: column; gap: 10px; }
+.djp-steps > li::before { content: counter(etape); position: absolute; left: 18px; top: 16px; width: 32px; height: 32px; border-radius: 50%; background: var(--lagune); color: var(--ivoire); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.djp-steps h3 { font-size: 17px; }
+.djp-code { position: relative; background: #13201e; color: #e8efe9; border-radius: 12px; padding: 14px 16px; font: 12.5px/1.55 ui-monospace, "Cascadia Code", Menlo, monospace; white-space: pre; overflow-x: auto; }
+.djp-copy { position: absolute; top: 8px; right: 8px; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 0; background: #2b3a37; color: #e8efe9; font-size: 12px; }
+.djp-secret { background: var(--laterite-clair); border: 1.5px solid var(--laterite); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.djp-tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--sable); color: #3d4643; }
+.djp-tag.sbx { background: #fff1d6; color: #7a5200; }
+.djp-tag.ok { background: var(--lagune-clair); color: var(--lagune); }
+.djp-tag.ko { background: #fbe9e1; color: var(--laterite-texte); }

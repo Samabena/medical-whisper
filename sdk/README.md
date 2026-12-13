@@ -107,6 +107,30 @@ Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocal
   `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
   Le protocole WebSocket est décrit dans ce document.
 
+### Portail développeurs et clés de test (sandbox)
+
+Le portail `/dev` (connexion avec votre clé API) propose le parcours « première session en
+30 minutes », vos clés, vos sessions récentes, vos webhooks et le journal d'audit. Tout ce
+qu'il fait passe par l'API, utilisable aussi depuis votre code :
+
+| Route | Rôle |
+|---|---|
+| `GET /v1/portal/overview` | compte, quotas, consommation du jour, type de la clé utilisée |
+| `GET/POST /v1/portal/keys`, `DELETE /v1/portal/keys/{id}` | lister ; créer une clé **de test** (affichée une fois) ; révoquer une clé de test |
+| `GET /v1/sessions` | sessions récentes (métadonnées : statut, mode, voix, sandbox…) |
+| `GET /v1/webhook`, `GET /v1/webhook/deliveries` | configuration (sans secret) et journal des livraisons |
+| `POST /v1/webhook/test` | envoie un `webhook.test` |
+| `POST /v1/webhook/deliveries/{event_id}/replay` | rejoue une livraison |
+
+- **Clés de test** : préfixe `sbx_`. Elles ouvrent de vraies sessions, marquées
+  `"sandbox": true` dans la réponse de création et dans les webhooks, qui ne consomment pas
+  vos quotas de production (plafond journalier séparé). Les clés de production restent
+  créées et révoquées par l'équipe Djeli ; une clé ne peut pas se révoquer elle-même.
+- **Rejeu** : le corps d'origine n'est jamais conservé (il peut contenir des données
+  cliniques). Le rejeu émet un nouvel événement du même type au format léger (identifiants,
+  statut, `replay_of`) ; relisez ensuite le dossier avec l'endpoint de résultat. Les
+  `form.updated` ne se rejouent pas.
+
 ### Quotas, chiffrement et journal d'audit (isolation par plateforme)
 
 - **Quotas** : votre compte peut avoir un nombre de sessions par jour (remise à zéro à

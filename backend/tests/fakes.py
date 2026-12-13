@@ -112,10 +112,15 @@ class InMemorySessionRepo:
         self._items[session.id] = session
         return session
 
-    async def count_created_since(self, account_id: int, since) -> int:
-        return sum(1 for s in self._items.values() if s.account_id == account_id and s.cree_a >= since)
+    async def count_created_since(self, account_id: int, since, sandbox=None) -> int:
+        return sum(1 for s in self._items.values() if s.account_id == account_id and s.cree_a >= since
+                   and (sandbox is None or s.sandbox == sandbox))
 
-    async def count_open(self, account_id: int, now, active_window_s: int) -> int:
+    async def list_recent(self, account_id: int, limit: int = 50) -> list[LiveSession]:
+        lignes = [s for s in self._items.values() if s.account_id == account_id]
+        return sorted(lignes, key=lambda s: s.cree_a, reverse=True)[:limit]
+
+    async def count_open(self, account_id: int, now, active_window_s: int, sandbox=None) -> int:
         from datetime import timedelta
 
         from app.domain.value_objects import SessionStatus
@@ -125,7 +130,8 @@ class InMemorySessionRepo:
                 return s.expires_at is None or s.expires_at > now
             return s.statut is SessionStatus.ACTIVE and s.cree_a > now - timedelta(seconds=active_window_s)
 
-        return sum(1 for s in self._items.values() if s.account_id == account_id and ouverte(s))
+        return sum(1 for s in self._items.values() if s.account_id == account_id and ouverte(s)
+                   and (sandbox is None or s.sandbox == sandbox))
 
     async def practitioner_stats(self, account_id: int) -> list[dict]:
         stats: dict[str, dict] = {}

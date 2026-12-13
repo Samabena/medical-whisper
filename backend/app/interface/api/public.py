@@ -22,7 +22,7 @@ from app.domain.value_objects import SessionMode
 from app.interface import deps
 
 API_VERSION = "1.0.0"
-PUBLIC_TAGS = {"Intégration", "Découverte"}
+PUBLIC_TAGS = {"Intégration", "Découverte", "Portail développeurs"}
 
 router = APIRouter(prefix="/v1", tags=["Découverte"])
 

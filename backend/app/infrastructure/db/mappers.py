@@ -76,6 +76,7 @@ def apikey_to_domain(o: ApiKeyORM) -> ApiKey:
         key_hash=o.key_hash,
         actif=o.actif,
         cree_a=o.cree_a,
+        sandbox=bool(o.sandbox),
     )
 
 
@@ -138,6 +139,7 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         nb_corrections=o.nb_corrections or 0,
         mode=SessionMode(o.mode or SessionMode.GUIDE.value),
         voice=o.voice,
+        sandbox=bool(o.sandbox),
     )
 
 

@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -56,6 +57,7 @@ class ApiKeyORM(Base):
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     compte: Mapped["AccountORM"] = relationship(back_populates="cles")
@@ -92,6 +94,8 @@ class LiveSessionORM(Base):
     mode: Mapped[str] = mapped_column(String(16), nullable=False, default="guide", server_default="guide")
     # API-24.1 : voix choisie par la plateforme (catalogue public).
     voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # API-24.3 : session ouverte avec une clé de test.
+    sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
 
 
 class UsageRecordORM(Base):

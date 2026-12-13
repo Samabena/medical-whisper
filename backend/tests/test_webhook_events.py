@@ -87,10 +87,10 @@ class EvenementsEspion:
         self.updates: list[tuple[dict, int]] = []
         self.fins: list[tuple[str, dict]] = []
 
-    async def form_updated(self, session_id, account_id, form_id, changes, seq):
+    async def form_updated(self, session_id, account_id, form_id, changes, seq, sandbox=False):
         self.updates.append((changes, seq))
 
-    async def session_finished(self, session_id, account_id, form_id, statut, form, corrections):
+    async def session_finished(self, session_id, account_id, form_id, statut, form, corrections, sandbox=False):
         self.fins.append((statut, form))
 
 
@@ -135,10 +135,10 @@ async def test_orchestrateur_publie_incomplet_sur_arret_en_collecte():
 
 async def test_webhook_en_echec_ne_casse_pas_le_dialogue():
     class EnPanne:
-        async def form_updated(self, *a):
+        async def form_updated(self, *a, **k):
             raise RuntimeError("redis down")
 
-        async def session_finished(self, *a):
+        async def session_finished(self, *a, **k):
             raise RuntimeError("redis down")
 
     conn = await _executer(
