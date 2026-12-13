@@ -49,6 +49,14 @@ class VoiceToFormClient:
         """Voix proposées : {default, voices: [{id, label, langue, genre, description, statut}]}."""
         return self._request("GET", "/v1/voices")
 
+    def audit_log(self, limit: int = 50, before: int | None = None) -> dict:
+        """Journal d'audit de la plateforme : {events: [{id, at, action, acteur, cible, details}],
+        next_before}. Passez `next_before` en `before` pour la page suivante."""
+        params: dict = {"limit": limit}
+        if before is not None:
+            params["before"] = before
+        return self._request("GET", "/v1/audit", params=params)
+
     def list_modes(self) -> dict:
         """Modes de session : {default, modes: [{id, description}]}."""
         return self._request("GET", "/v1/modes")

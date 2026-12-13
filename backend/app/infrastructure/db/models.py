@@ -37,6 +37,9 @@ class AccountORM(Base):
     voice_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     allowed_origins: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # API-24.2 : quotas de la plateforme (NULL = illimité).
+    quota_sessions_jour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_sessions_simultanees: Mapped[int | None] = mapped_column(Integer, nullable=True)
     date_creation: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     cles: Mapped[list["ApiKeyORM"]] = relationship(
@@ -97,6 +100,20 @@ class UsageRecordORM(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
     endpoint: Mapped[str] = mapped_column(String(100), nullable=False)
+    horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AuditEventORM(Base):
+    """Journal d'audit d'une plateforme (API-24.2) : métadonnées seulement."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    acteur: Mapped[str] = mapped_column(String(32), nullable=False)
+    cible: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

@@ -84,10 +84,14 @@ async def creer_session(
     sessions: SessionRepo = Depends(deps.session_repo),
     tokens: EphemeralTokenPort = Depends(deps.token_service),
     usage: UsageRepo = Depends(deps.usage_repo),
+    audit=Depends(deps.audit_repo),
     config: Settings = Depends(deps.settings),
 ) -> CreerSessionReponse:
     catalogue = deps.voice_catalog()
-    uc = StartLiveSession(forms, sessions, tokens, config.session_token_ttl_seconds, catalogue)
+    uc = StartLiveSession(
+        forms, sessions, tokens, config.session_token_ttl_seconds, catalogue, audit,
+        active_window_s=config.session_active_window_seconds,
+    )
     voix = body.voice or catalogue.default
     res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode, voix)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).

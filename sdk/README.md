@@ -107,6 +107,19 @@ Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocal
   `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
   Le protocole WebSocket est décrit dans ce document.
 
+### Quotas, chiffrement et journal d'audit (isolation par plateforme)
+
+- **Quotas** : votre compte peut avoir un nombre de sessions par jour (remise à zéro à
+  minuit UTC) et un nombre de sessions ouvertes en même temps. Au-delà, la création de
+  session répond **429** avec un message explicite. Une session compte comme ouverte de sa
+  création à sa clôture (ou à l'expiration de son jeton si le WebSocket n'est jamais ouvert).
+- **Chiffrement par client** : le secret de votre webhook est chiffré avec une clé propre à
+  votre compte, dérivée de la clé maîtresse du service.
+- **Journal d'audit** : `GET /v1/audit?limit=50&before=<id>` (`audit_log()` / `auditLog()`)
+  liste qui a fait quoi sur votre compte : sessions créées ou refusées (acteur `api`), clés,
+  webhook et quotas modifiés par l'équipe Djeli (acteur `admin`). Métadonnées seulement :
+  jamais de valeur de formulaire, de transcript, d'audio ni de secret.
+
 ### Mode discret (messages `discreet`)
 
 Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent

@@ -2,6 +2,7 @@
 
 - GET /v1/voices        → voix proposées (identifiants stables).
 - GET /v1/modes         → modes de session (guidé, ambiant, dictée).
+- GET /v1/audit         → journal d'audit de la plateforme (API-24.2).
 - GET /v1/openapi.json  → spécification OpenAPI limitée aux routes publiques
   (intégration + découverte), sans le portail Admin ni l'exploitation.
 - GET /v1/docs          → documentation interactive de cette spécification.
@@ -11,12 +12,12 @@ Les routes de découverte demandent la clé API, comme le reste de l'intégratio
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from app.domain.entities import Account
+from app.domain.entities import Account, AuditEvent
 from app.domain.value_objects import SessionMode
 from app.interface import deps
 
@@ -43,6 +44,30 @@ async def lister_modes(_: Account = Depends(deps.current_account)) -> dict:
     return {
         "default": SessionMode.GUIDE.value,
         "modes": [{"id": m.value, "description": d} for m, d in MODES.items()],
+    }
+
+
+@router.get("/audit")
+async def journal_audit(
+    limit: int = Query(50, ge=1, le=200),
+    before: int | None = Query(None, description="Identifiant de la dernière entrée déjà lue (pagination)."),
+    account: Account = Depends(deps.current_account),
+    audit=Depends(deps.audit_repo),
+) -> dict:
+    """API-24.2 : journal d'audit de la plateforme, du plus récent au plus ancien.
+
+    Métadonnées seulement (qui, quoi, quand) : jamais de valeur clinique."""
+    events = await audit.list_for_account(account.id, limit=limit, before_id=before)
+    return {
+        "events": [audit_out(e) for e in events],
+        "next_before": events[-1].id if len(events) == limit else None,
+    }
+
+
+def audit_out(e: AuditEvent) -> dict:
+    return {
+        "id": e.id, "at": e.horodatage.isoformat(), "action": e.action, "acteur": e.acteur,
+        "cible": e.cible, "details": e.details,
     }
 
 

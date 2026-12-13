@@ -92,6 +92,9 @@ class Settings(BaseSettings):
         },
     }
     default_voice: str = "awa"
+    # API-24.2 : au-delà, une session ouverte non close (plantage) ne compte plus dans le
+    # quota de sessions simultanées.
+    session_active_window_seconds: int = 4 * 3600
     piper_binary: str = "piper"  # exécutable Piper (PATH ou chemin absolu) — backend `piper`
     piper_url: str = "http://piper:5000"  # serveur Piper HTTP — backend `piper_http`
 

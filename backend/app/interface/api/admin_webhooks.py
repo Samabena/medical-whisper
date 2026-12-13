@@ -7,18 +7,20 @@ ensuite. Le journal des livraisons ne contient aucune donnée clinique.
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.application.ports.repositories import (
     AccountRepo,
+    AuditRepo,
     WebhookDeliveryRepo,
     WebhookEndpointRepo,
 )
 from app.application.webhooks.admin import WebhookAdmin
 from app.application.webhooks.publisher import WebhookPublisher
-from app.domain.entities import WebhookDelivery, WebhookEndpoint
+from app.domain.entities import AuditEvent, WebhookDelivery, WebhookEndpoint
 from app.domain.errors import ServiceUnavailableError
 from app.domain.value_objects import WebhookMode
 from app.interface import deps
@@ -86,6 +88,11 @@ def webhook_admin(
     return WebhookAdmin(accounts, endpoints, deliveries, deps.secret_cipher(), publisher)
 
 
+async def _journal(audit: AuditRepo, account_id: int, action: str, **details) -> None:
+    """API-24.2 : trace d'une action de l'opérateur sur le webhook de la plateforme."""
+    await audit.add(AuditEvent(account_id=account_id, action=action, acteur="admin", details=details))
+
+
 @router.get("/accounts/{account_id}/webhook", response_model=WebhookOut | None)
 async def obtenir_webhook(account_id: int, uc: WebhookAdmin = Depends(webhook_admin)):
     e = await uc.get(account_id)
@@ -94,28 +101,50 @@ async def obtenir_webhook(account_id: int, uc: WebhookAdmin = Depends(webhook_ad
 
 @router.put("/accounts/{account_id}/webhook", response_model=WebhookOut)
 async def configurer_webhook(
-    account_id: int, body: WebhookIn, uc: WebhookAdmin = Depends(webhook_admin)
+    account_id: int,
+    body: WebhookIn,
+    uc: WebhookAdmin = Depends(webhook_admin),
+    audit: AuditRepo = Depends(deps.audit_repo),
 ):
     res = await uc.configure(
         account_id, url=body.url, events=body.events, mode=body.mode, actif=body.actif
     )
+    # Hôte seulement : le chemin ou la requête de l'URL peuvent porter un jeton du client.
+    await _journal(audit, account_id, "webhook.configured", hote=urlsplit(body.url).hostname,
+                   events=body.events, mode=body.mode.value, actif=body.actif)
     return _out(res.endpoint, res.secret_en_clair)
 
 
 @router.delete("/accounts/{account_id}/webhook", status_code=204)
-async def supprimer_webhook(account_id: int, uc: WebhookAdmin = Depends(webhook_admin)):
+async def supprimer_webhook(
+    account_id: int,
+    uc: WebhookAdmin = Depends(webhook_admin),
+    audit: AuditRepo = Depends(deps.audit_repo),
+):
     await uc.delete(account_id)
+    await _journal(audit, account_id, "webhook.deleted")
 
 
 @router.post("/accounts/{account_id}/webhook/secret", response_model=WebhookOut)
-async def regenerer_secret(account_id: int, uc: WebhookAdmin = Depends(webhook_admin)):
+async def regenerer_secret(
+    account_id: int,
+    uc: WebhookAdmin = Depends(webhook_admin),
+    audit: AuditRepo = Depends(deps.audit_repo),
+):
     res = await uc.rotate_secret(account_id)
+    await _journal(audit, account_id, "webhook.secret_rotated")
     return _out(res.endpoint, res.secret_en_clair)
 
 
 @router.delete("/accounts/{account_id}/webhook/secret/previous", response_model=WebhookOut)
-async def retirer_ancien_secret(account_id: int, uc: WebhookAdmin = Depends(webhook_admin)):
-    return _out(await uc.retire_previous_secret(account_id))
+async def retirer_ancien_secret(
+    account_id: int,
+    uc: WebhookAdmin = Depends(webhook_admin),
+    audit: AuditRepo = Depends(deps.audit_repo),
+):
+    e = await uc.retire_previous_secret(account_id)
+    await _journal(audit, account_id, "webhook.previous_secret_retired")
+    return _out(e)
 
 
 @router.post("/accounts/{account_id}/webhook/test")

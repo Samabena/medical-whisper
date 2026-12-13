@@ -26,6 +26,7 @@ from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.errors import UnauthorizedError
+from app.domain.value_objects import SessionStatus
 from app.infrastructure.config import Settings
 from app.interface import deps
 
@@ -128,6 +129,13 @@ async def live(
 
     # 4) Ouverture de l'agent vocal (persona/voix/langue résolues).
     await websocket.accept()
+    # API-24.2 : la session compte désormais comme « ouverte » (quota de sessions simultanées)
+    # jusqu'à sa clôture (completed / closed).
+    session.statut = SessionStatus.ACTIVE
+    try:
+        await sessions.update(session)
+    except Exception as exc:  # noqa: BLE001 — le quota ne doit pas empêcher la consultation
+        logger.warning("Session %s : statut actif non enregistré (%s)", session.id, exc)
     # Premier message : le mode d'écoute. Avec `server_vad`, le serveur découpe la parole
     # (Silero) ; le client streame alors le micro en continu, sans filtrer le silence ni
     # envoyer `end_turn` de lui-même (sinon il couperait les pauses, ex. l'épellation à 1,5 s).

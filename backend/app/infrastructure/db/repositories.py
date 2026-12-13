@@ -6,10 +6,13 @@ renvoient des **entités du domaine**, jamais des objets ORM.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from datetime import datetime, timedelta
+
+from sqlalchemy import and_, func, or_, select
 
 from app.domain.entities import (
     Account,
+    AuditEvent,
     ApiKey,
     FormDefinition,
     LiveSession,
@@ -18,9 +21,11 @@ from app.domain.entities import (
     WebhookDelivery,
     WebhookEndpoint,
 )
+from app.domain.value_objects import SessionStatus
 from app.infrastructure.db import mappers as m
 from app.infrastructure.db.models import (
     AccountORM,
+    AuditEventORM,
     ApiKeyORM,
     FormDefinitionORM,
     LiveSessionORM,
@@ -185,6 +190,24 @@ class SqlSessionRepo:
         await self._s.commit()
         return session
 
+    async def count_created_since(self, account_id: int, since: datetime) -> int:
+        q = select(func.count(LiveSessionORM.id)).where(
+            LiveSessionORM.account_id == account_id, LiveSessionORM.cree_a >= since
+        )
+        return int((await self._s.execute(q)).scalar_one())
+
+    async def count_open(self, account_id: int, now: datetime, active_window_s: int) -> int:
+        q = select(func.count(LiveSessionORM.id)).where(
+            LiveSessionORM.account_id == account_id,
+            or_(
+                and_(LiveSessionORM.statut == SessionStatus.PENDING.value,
+                     LiveSessionORM.expires_at > now),
+                and_(LiveSessionORM.statut == SessionStatus.ACTIVE.value,
+                     LiveSessionORM.cree_a > now - timedelta(seconds=active_window_s)),
+            ),
+        )
+        return int((await self._s.execute(q)).scalar_one())
+
     async def practitioner_stats(self, account_id: int) -> list[dict]:
         q = (
             select(
@@ -202,6 +225,30 @@ class SqlSessionRepo:
             {"practitioner_id": p, "sessions": int(n), "epellations": int(e), "corrections": int(c)}
             for p, n, e, c in (await self._s.execute(q)).all()
         ]
+
+
+class SqlAuditRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def add(self, event: AuditEvent) -> AuditEvent:
+        orm = AuditEventORM(
+            account_id=event.account_id, action=event.action, acteur=event.acteur,
+            cible=event.cible, details=dict(event.details), horodatage=event.horodatage,
+        )
+        self._s.add(orm)
+        await self._s.commit()
+        await self._s.refresh(orm)
+        return m.audit_to_domain(orm)
+
+    async def list_for_account(
+        self, account_id: int, limit: int = 50, before_id: int | None = None
+    ) -> list[AuditEvent]:
+        q = select(AuditEventORM).where(AuditEventORM.account_id == account_id)
+        if before_id is not None:
+            q = q.where(AuditEventORM.id < before_id)
+        q = q.order_by(AuditEventORM.id.desc()).limit(limit)
+        return [m.audit_to_domain(o) for o in (await self._s.execute(q)).scalars().all()]
 
 
 class SqlUsageRepo:

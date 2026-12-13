@@ -54,6 +54,7 @@ from app.infrastructure.db.repositories import (
     SqlPractitionerTermRepo,
     SqlSessionRepo,
     SqlUsageRepo,
+    SqlAuditRepo,
     SqlWebhookDeliveryRepo,
     SqlWebhookEndpointRepo,
 )
@@ -242,6 +243,11 @@ def session_repo(session: AsyncSession = Depends(db_session)) -> SessionRepo:
 
 def usage_repo(session: AsyncSession = Depends(db_session)) -> UsageRepo:
     return SqlUsageRepo(session)
+
+
+def audit_repo(session: AsyncSession = Depends(db_session)):
+    """Journal d'audit par plateforme (API-24.2)."""
+    return SqlAuditRepo(session)
 
 
 def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> WebhookEndpointRepo:

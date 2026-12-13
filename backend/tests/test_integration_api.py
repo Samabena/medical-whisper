@@ -16,6 +16,7 @@ from app.interface.main import create_app
 from tests.fakes import (
     InMemoryAccountRepo,
     InMemoryApiKeyRepo,
+    InMemoryAuditRepo,
     InMemoryFormRepo,
     InMemorySessionRepo,
     InMemoryUsageRepo,
@@ -26,6 +27,7 @@ def _seed() -> SimpleNamespace:
     accounts, keys = InMemoryAccountRepo(), InMemoryApiKeyRepo()
     forms, sessions = InMemoryFormRepo(), InMemorySessionRepo()
     results, usage = InMemorySessionResultStore(), InMemoryUsageRepo()
+    audit = InMemoryAuditRepo()
 
     async def go():
         account = await accounts.add(
@@ -48,7 +50,7 @@ def _seed() -> SimpleNamespace:
     account, cle_claire = asyncio.run(go())
     return SimpleNamespace(
         accounts=accounts, keys=keys, forms=forms, sessions=sessions,
-        results=results, usage=usage, account=account, cle=cle_claire,
+        results=results, usage=usage, audit=audit, account=account, cle=cle_claire,
     )
 
 
@@ -60,6 +62,7 @@ def _client(s: SimpleNamespace) -> TestClient:
     app.dependency_overrides[deps.session_repo] = lambda: s.sessions
     app.dependency_overrides[deps.result_store] = lambda: s.results
     app.dependency_overrides[deps.usage_repo] = lambda: s.usage
+    app.dependency_overrides[deps.audit_repo] = lambda: s.audit
     return TestClient(app)
 
 

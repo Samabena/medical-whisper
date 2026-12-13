@@ -14,9 +14,9 @@ from app.application.admin.accounts import (
     UpdateAccount,
 )
 from app.application.admin.api_keys import CreateApiKey, ListApiKeys, RevokeApiKey
-from app.application.ports.repositories import AccountRepo, ApiKeyRepo, UsageRepo
+from app.application.ports.repositories import AccountRepo, ApiKeyRepo, AuditRepo, UsageRepo
 from app.application.ports.security import KeyHasher
-from app.domain.entities import Account, ApiKey
+from app.domain.entities import Account, ApiKey, AuditEvent
 from app.domain.value_objects import Language
 from app.interface import deps
 
@@ -40,6 +40,9 @@ class AccountUpdate(BaseModel):
     voice_prompt: str | None = None
     allowed_origins: list[str] | None = None
     actif: bool | None = None
+    # API-24.2 : null explicite = illimité ; absent = inchangé.
+    quota_sessions_jour: int | None = None
+    max_sessions_simultanees: int | None = None
 
 
 class AccountOut(BaseModel):
@@ -52,6 +55,8 @@ class AccountOut(BaseModel):
     actif: bool
     allowed_origins: list[str]
     date_creation: datetime
+    quota_sessions_jour: int | None = None
+    max_sessions_simultanees: int | None = None
 
 
 class KeyCreate(BaseModel):
@@ -85,6 +90,8 @@ def _account_out(a: Account) -> AccountOut:
         actif=a.actif,
         allowed_origins=a.allowed_origins,
         date_creation=a.date_creation,
+        quota_sessions_jour=a.quota_sessions_jour,
+        max_sessions_simultanees=a.max_sessions_simultanees,
     )
 
 
@@ -113,8 +120,15 @@ async def obtenir_compte(account_id: int, accounts: AccountRepo = Depends(deps.a
 
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
 async def modifier_compte(
-    account_id: int, body: AccountUpdate, accounts: AccountRepo = Depends(deps.account_repo)
+    account_id: int,
+    body: AccountUpdate,
+    accounts: AccountRepo = Depends(deps.account_repo),
+    audit: AuditRepo = Depends(deps.audit_repo),
 ):
+    quotas = {
+        k: getattr(body, k) for k in ("quota_sessions_jour", "max_sessions_simultanees")
+        if k in body.model_fields_set
+    }
     compte = await UpdateAccount(accounts).execute(
         account_id,
         nom=body.nom,
@@ -123,7 +137,10 @@ async def modifier_compte(
         voice_prompt=body.voice_prompt,
         allowed_origins=body.allowed_origins,
         actif=body.actif,
+        quotas=quotas,
     )
+    # Noms des champs modifiés seulement (pas le texte du persona) ; valeurs des quotas.
+    await _journal(audit, account_id, "account.updated", champs=sorted(body.model_fields_set), **quotas)
     return _account_out(compte)
 
 
@@ -135,8 +152,10 @@ async def creer_cle(
     accounts: AccountRepo = Depends(deps.account_repo),
     keys: ApiKeyRepo = Depends(deps.apikey_repo),
     hasher: KeyHasher = Depends(deps.key_hasher),
+    audit: AuditRepo = Depends(deps.audit_repo),
 ):
     res = await CreateApiKey(accounts, keys, hasher).execute(account_id, body.label)
+    await _journal(audit, account_id, "api_key.created", f"{res.key.key_prefix}…", label=res.key.label)
     return KeyCreatedOut(
         id=res.key.id,
         label=res.key.label,
@@ -153,9 +172,33 @@ async def lister_cles(account_id: int, keys: ApiKeyRepo = Depends(deps.apikey_re
 
 @router.delete("/accounts/{account_id}/keys/{key_id}", response_model=KeyOut)
 async def revoquer_cle(
-    account_id: int, key_id: int, keys: ApiKeyRepo = Depends(deps.apikey_repo)
+    account_id: int,
+    key_id: int,
+    keys: ApiKeyRepo = Depends(deps.apikey_repo),
+    audit: AuditRepo = Depends(deps.audit_repo),
 ):
-    return _key_out(await RevokeApiKey(keys).execute(account_id, key_id))
+    cle = await RevokeApiKey(keys).execute(account_id, key_id)
+    await _journal(audit, account_id, "api_key.revoked", f"{cle.key_prefix}…")
+    return _key_out(cle)
+
+
+# --- Journal d'audit (API-24.2) ------------------------------------------
+async def _journal(audit: AuditRepo, account_id: int, action: str, cible: str = "", **details) -> None:
+    await audit.add(AuditEvent(account_id=account_id, action=action, acteur="admin", cible=cible, details=details))
+
+
+@router.get("/accounts/{account_id}/audit")
+async def audit_compte(
+    account_id: int,
+    limit: int = 50,
+    before: int | None = None,
+    audit: AuditRepo = Depends(deps.audit_repo),
+) -> dict:
+    from app.interface.api.public import audit_out
+
+    events = await audit.list_for_account(account_id, limit=min(max(limit, 1), 200), before_id=before)
+    return {"events": [audit_out(e) for e in events],
+            "next_before": events[-1].id if len(events) == limit else None}
 
 
 # --- Usage (métadonnées de facturation, OBS-10.2) -------------------------

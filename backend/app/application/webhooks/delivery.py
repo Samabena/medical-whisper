@@ -93,9 +93,9 @@ class DeliverDueWebhooks:
                         prochain_essai=None, maj_a=now)
             )
             return
-        secrets = [self._cipher.decrypt(endpoint.secret_chiffre)]
+        secrets = [self._cipher.decrypt(endpoint.secret_chiffre, endpoint.account_id)]
         if endpoint.secret_precedent_chiffre:
-            secrets.append(self._cipher.decrypt(endpoint.secret_precedent_chiffre))
+            secrets.append(self._cipher.decrypt(endpoint.secret_precedent_chiffre, endpoint.account_id))
 
         result = await self._sender.send(endpoint.url, event.body, secrets, event.event_id)
         tentatives = event.attempt + 1

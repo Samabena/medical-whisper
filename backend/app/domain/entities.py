@@ -104,6 +104,9 @@ class Account:
     voice_prompt: str = ""
     actif: bool = True
     allowed_origins: list[str] = field(default_factory=list)  # CORS par compte (SEC-2.2)
+    # API-24.2 : quotas de la plateforme (None = illimité).
+    quota_sessions_jour: int | None = None
+    max_sessions_simultanees: int | None = None
     id: int | None = None
     date_creation: datetime = field(default_factory=_now)
 
@@ -146,6 +149,23 @@ class LiveSession:
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:
             validate_practitioner_id(self.practitioner_id)
+
+
+@dataclass
+class AuditEvent:
+    """Entrée du journal d'audit d'une plateforme (API-24.2).
+
+    Métadonnées seulement : qui a fait quoi, sur quel objet, quand. Jamais de valeur de
+    formulaire, de transcript ni d'audio.
+    """
+
+    account_id: int
+    action: str  # ex. session.created, api_key.revoked, webhook.configured
+    acteur: str  # « api » (clé de la plateforme), « admin » (opérateur Djeli), « systeme »
+    cible: str = ""
+    details: dict = field(default_factory=dict)
+    id: int | None = None
+    horodatage: datetime = field(default_factory=_now)
 
 
 @dataclass

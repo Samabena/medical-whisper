@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.application.ports.repositories import AccountRepo
 from app.domain.entities import Account
-from app.domain.errors import ConflictError, NotFoundError
+from app.domain.errors import ConflictError, NotFoundError, ValidationError
 from app.domain.value_objects import Language
 
 
@@ -65,6 +65,7 @@ class UpdateAccount:
         voice_prompt: str | None = None,
         allowed_origins: list[str] | None = None,
         actif: bool | None = None,
+        quotas: dict[str, int | None] | None = None,
     ) -> Account:
         compte = await self._accounts.get(account_id)
         if compte is None:
@@ -81,4 +82,11 @@ class UpdateAccount:
             compte.allowed_origins = allowed_origins
         if actif is not None:
             compte.actif = actif
+        # API-24.2 : seules les clés présentes changent ; None = illimité.
+        for cle, valeur in (quotas or {}).items():
+            if cle not in ("quota_sessions_jour", "max_sessions_simultanees"):
+                raise ValidationError(f"Quota inconnu : {cle}.")
+            if valeur is not None and valeur < 0:
+                raise ValidationError(f"{cle} doit être positif ou nul.")
+            setattr(compte, cle, valeur)
         return await self._accounts.update(compte)

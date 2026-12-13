@@ -13,6 +13,15 @@ export interface Voice {
   statut: "disponible" | "provisoire";
 }
 
+export interface AuditEvent {
+  id: number;
+  at: string;
+  action: string; // session.created, session.refused, api_key.created, webhook.configured…
+  acteur: "api" | "admin" | "systeme";
+  cible: string;
+  details: Record<string, unknown>;
+}
+
 export interface SessionInfo {
   session_id: string;
   mode: SessionMode;
@@ -58,6 +67,12 @@ export class VoiceToForm {
   /** Voix proposées (identifiants stables, à passer à `createSession`). */
   listVoices(): Promise<{ default: string; voices: Voice[] }> {
     return this.request("GET", "/v1/voices");
+  }
+
+  /** Journal d'audit de la plateforme, du plus récent au plus ancien (pagination par `before`). */
+  auditLog(limit = 50, before?: number): Promise<{ events: AuditEvent[]; next_before: number | null }> {
+    const q = new URLSearchParams({ limit: String(limit), ...(before != null ? { before: String(before) } : {}) });
+    return this.request("GET", `/v1/audit?${q}`);
   }
 
   /** Modes de session et leur description. */
