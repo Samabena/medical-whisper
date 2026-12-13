@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { integrationApi } from "../api/client";
 import type { FieldDef } from "../api/types";
-import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession } from "../live/liveClient";
+import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics } from "../live/liveClient";
 import { decodeTo16k, streamPcm } from "../demo/replayFile";
 import "../demo/demo.css";
 
@@ -59,6 +59,7 @@ export function DemoPage() {
   const [typed, setTyped] = useState("");
   const [replayProgress, setReplayProgress] = useState<number | null>(null);
   const [now, setNow] = useState(0);
+  const [latences, setLatences] = useState<TurnMetrics[]>([]);
 
   const sessionRef = useRef<LiveSession | null>(null);
   const startRef = useRef(0);
@@ -111,7 +112,7 @@ export function DemoPage() {
     setError(null);
     setStatus("connecting");
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
-    setRecap(null); setFinalStatut(null); setThinking(false); setSpeaking(false); setElapsed(0);
+    setRecap(null); setFinalStatut(null); setLatences([]); setThinking(false); setSpeaking(false); setElapsed(0);
     try {
       const info = await integrationApi.createSession(apiKey.trim(), formId);
       setTitre(info.form_schema.titre || formId);
@@ -154,6 +155,7 @@ export function DemoPage() {
             }),
           onAgentSpeaking: (v) => { setSpeaking(v); if (v) setThinking(false); },
           onMicLevel: (l) => setLevel(l),
+          onMetrics: (m) => setLatences((prev) => [...prev, m]),
           onError: (m) => setError(m),
           onClose: () => setStatus("done"),
         },
@@ -375,6 +377,27 @@ export function DemoPage() {
               <div className="dj-progress" style={{ width: "100%", background: "#13615D" }}><span style={{ width: `${Math.round(replayProgress * 100)}%`, background: "#E07A4F" }} /></div>
             )}
           </div>
+
+          {latences.length > 0 && (() => {
+            const derniere = latences[latences.length - 1];
+            const totaux = latences.map((m) => m.total_ms).filter((v): v is number => v != null).sort((a, b) => a - b);
+            const mediane = totaux.length ? totaux[Math.floor(totaux.length / 2)] : null;
+            const etape = (label: string, v: number | null) => (v == null ? null : <span>{label} {v} ms</span>);
+            return (
+              <div className="dj-panel" style={{ padding: 16, gap: 6 }}>
+                <p className="dj-kicker">Latence de réponse</p>
+                <p style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 28, fontWeight: 700 }}>
+                  {derniere.total_ms ?? "—"} ms
+                  {mediane != null && totaux.length > 1 && <span style={{ fontSize: 14, fontWeight: 500, color: "var(--doux)" }}> · médiane {mediane} ms sur {totaux.length} tours</span>}
+                </p>
+                <p className="dj-note" style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}>
+                  {etape("écoute", derniere.endpoint_to_transcript_ms)}
+                  {etape("réflexion", derniere.transcript_to_agent_text_ms)}
+                  {etape("voix", derniere.agent_text_to_audio_ms)}
+                </p>
+              </div>
+            );
+          })()}
 
           {alerts.map((a) => (
             <div key={a.code + a.champs.join()} role="alert" className="dj-alert">

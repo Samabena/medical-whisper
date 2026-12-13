@@ -108,6 +108,32 @@ def test_dialogue_live_remplit_le_formulaire():
     assert asyncio.run(s.results.get(s.session.id))["formulaire"]["nom"]["valeur"] == "Martin"
 
 
+def test_chaque_reponse_publie_son_budget_de_latence():
+    """LIVE-20.2 : avant le premier son de l'agent, un message `metrics` détaille le tour."""
+    s = _setup()
+    client = TestClient(s.app)
+    messages = []
+    with client.websocket_connect(f"/v1/live/{s.session.id}?token={s.token}") as ws:
+        ws.send_bytes(b"\x01\x02")
+        ws.send_text(json.dumps({"type": "end_turn"}))
+        for _ in range(30):
+            m = ws.receive()
+            if m.get("text"):
+                msg = json.loads(m["text"])
+                messages.append(msg)
+                if msg["type"] == "metrics":
+                    break
+        ws.send_text(json.dumps({"type": "stop"}))
+
+    metrics = [m for m in messages if m["type"] == "metrics"]
+    assert metrics, [m["type"] for m in messages]
+    budget = metrics[0]
+    assert set(budget) == {
+        "type", "endpoint_to_transcript_ms", "transcript_to_agent_text_ms", "agent_text_to_audio_ms", "total_ms",
+    }
+    assert isinstance(budget["total_ms"], int) and budget["total_ms"] >= 0
+
+
 def test_premier_message_annonce_le_mode_d_ecoute():
     s = _setup()
     client = TestClient(s.app)

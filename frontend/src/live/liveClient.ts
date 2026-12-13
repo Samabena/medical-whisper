@@ -36,6 +36,15 @@ export interface LiveHandlers {
   onAgentSpeaking?: (speaking: boolean) => void;
   /** Niveau du micro, 0 à 1, environ 12 fois par seconde (animation de l'écoute). */
   onMicLevel?: (level: number) => void;
+  /** Budget de latence d'un tour (LIVE-20.2), juste avant le premier son de l'agent. */
+  onMetrics?: (m: TurnMetrics) => void;
+}
+
+export interface TurnMetrics {
+  endpoint_to_transcript_ms: number | null;
+  transcript_to_agent_text_ms: number | null;
+  agent_text_to_audio_ms: number | null;
+  total_ms: number | null;
 }
 
 export interface LiveOptions {
@@ -183,6 +192,9 @@ export async function startLive(
         // Barge-in serveur : l'utilisateur a repris la parole. On coupe immédiatement la
         // voix de l'agent encore en file (le serveur a déjà cessé d'envoyer son audio).
         flushAgentAudio();
+        break;
+      case "metrics":
+        handlers.onMetrics?.(msg as TurnMetrics);
         break;
       case "error":
         handlers.onError?.(msg.message);

@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import statistics
 import sys
@@ -174,6 +175,28 @@ class ScenarioResult:
     agent_transcripts: list[str]
     kinds: dict[str, int]
     duration_s: float
+    # Budgets de latence publiés par le serveur (message `metrics`, LIVE-20.2), un par réponse.
+    server_metrics: list[dict] = field(default_factory=list)
+
+
+def percentiles(values: list[int | None]) -> dict[str, int | None]:
+    """p50 et p95 (rang le plus proche) d'une série ; les valeurs absentes sont ignorées."""
+    xs = sorted(v for v in values if v is not None)
+    if not xs:
+        return {"p50": None, "p95": None, "n": 0}
+
+    def rang(q: float) -> int:
+        return xs[min(len(xs) - 1, max(0, math.ceil(q * len(xs)) - 1))]
+
+    return {"p50": rang(0.50), "p95": rang(0.95), "n": len(xs)}
+
+
+METRIC_STEPS = ("endpoint_to_transcript_ms", "transcript_to_agent_text_ms", "agent_text_to_audio_ms", "total_ms")
+
+
+def latency_budget(metrics: list[dict]) -> dict[str, dict[str, int | None]]:
+    """Budget de latence agrégé : p50/p95 de chaque étape sur tous les tours."""
+    return {k: percentiles([m.get(k) for m in metrics]) for k in METRIC_STEPS}
 
 
 def flatten_form(form: dict | None) -> dict[str, Any]:
@@ -351,6 +374,9 @@ async def run_scenario(
         agent_transcripts=[e.data.get("text", "") for e in journal.events if e.kind == "transcript_agent"],
         kinds={k: kinds.count(k) for k in sorted(set(kinds))},
         duration_s=round(clock() - debut, 1),
+        server_metrics=[
+            {k: v for k, v in e.data.items() if k != "type"} for e in journal.events if e.kind == "metrics"
+        ],
     )
 
 
@@ -406,6 +432,8 @@ async def _main(args: argparse.Namespace) -> int:
         "reussis": sum(r.ok for r in resultats),
         "premier_son_median_ms": statistics.median(toutes) if toutes else None,
         "note": "délai mesuré depuis la fin de la phrase, silence de fin du VAD compris",
+        # Côté serveur, depuis la fin de parole détectée (cible LIVE-20.2 : total p50 < 700 ms).
+        "budget_serveur": latency_budget([m for r in resultats for m in r.server_metrics]),
     }
     print(json.dumps(resume, ensure_ascii=False, indent=2))
     if args.report:

@@ -62,6 +62,7 @@ from app.application.live.spelling_mode import (
     wants_to_spell,
 )
 from app.application.live.transcript import SessionTranscript, tag_source_turn
+from app.application.live.turn_timing import TurnTiming
 from app.application.live.recap import (
     build_clarification_request,
     build_confirmation_reprompt,
@@ -226,7 +227,8 @@ class RunLiveDialogue:
         speaking = {"on": False, "interrupted": False}
         # Compteur de trames micro « voisées » consécutives (VAD du barge-in).
         voiced = {"n": 0}
-        timing: dict[str, float | None] = {"endpoint": None}
+        # Budget de latence du tour (LIVE-20.2) : fin de parole → transcript → texte → 1er son.
+        timing = TurnTiming()
         # Panne du LLM (LIVE-12.5) : message de secours en cours, clôture à sa fin.
         # `started` : le message a commencé à être prononcé (une réplique déjà en file, ex. un
         # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
@@ -731,7 +733,7 @@ class RunLiveDialogue:
 
         async def on_endpoint() -> None:
             """Fin de parole détectée : backchannel immédiat + extraction spéculative."""
-            timing["endpoint"] = time.perf_counter()
+            timing.endpoint()
             if self._backchannel_on:
                 await conn.send_json({"type": "backchannel", "text": self._backchannel_text})
                 self._metric_observe("backchannel_latency_ms", 0.0)
@@ -808,6 +810,7 @@ class RunLiveDialogue:
                         await agent.end_user_turn()
                     elif type_ == "user_text":  # tour de parole tapé (test/dev)
                         texte = msg.payload.get("text", "")
+                        timing.user_final()
                         await conn.send_json(
                             {"type": "transcript", "speaker": "user", "text": texte, "final": True}
                         )
@@ -839,12 +842,12 @@ class RunLiveDialogue:
                     if speaking["interrupted"]:
                         continue  # audio agent supprimé jusqu'à la fin du tour (barge-in)
                     speaking["on"] = True
-                    if timing["endpoint"] is not None:
-                        self._metric_observe(
-                            "endpoint_to_first_audio_ms",
-                            (time.perf_counter() - timing["endpoint"]) * 1000,
-                        )
-                        timing["endpoint"] = None
+                    budget = timing.first_audio()
+                    if budget is not None:
+                        if budget["total_ms"] is not None:
+                            self._metric_observe("endpoint_to_first_audio_ms", budget["total_ms"])
+                        logger.info("Latence du tour : %s", budget)
+                        await conn.send_json({"type": "metrics", **budget})
                     await conn.send_audio(ev.data)
                 elif isinstance(ev, Transcript):
                     await conn.send_json(
@@ -857,6 +860,10 @@ class RunLiveDialogue:
                         and ev.text.strip() in fallback["text"]
                     ):
                         fallback["started"] = True  # phrase du message de secours (segmenté)
+                    if ev.speaker == "agent" and ev.text.strip():
+                        timing.agent_text()
+                    if ev.speaker == "user" and ev.is_final and ev.text.strip():
+                        timing.user_final()
                     if ev.speaker == "agent" and not fallback["on"]:
                         # Questions de l'agent gardées : la correction finale lit la dictée
                         # en contexte (« Quel âge ? — 45 »).

@@ -70,6 +70,20 @@ Le premier message reçu sur le WebSocket annonce le mode d'écoute :
   Sans elle, la voix de l'agent captée par les haut-parleurs serait prise pour une reprise de
   parole et l'agent se couperait lui-même. `startLiveSession` le fait déjà.
 - `startLiveSession` streame déjà en continu : il fonctionne dans les deux modes.
+
+### Latence de chaque réponse (message `metrics`)
+
+Juste avant le premier son de chaque réponse, le serveur envoie le budget de latence du tour :
+
+```json
+{ "type": "metrics", "endpoint_to_transcript_ms": 240, "transcript_to_agent_text_ms": 310,
+  "agent_text_to_audio_ms": 120, "total_ms": 670 }
+```
+
+Les étapes vont de la fin de parole détectée au transcript final, puis au premier texte de
+l'agent, puis au premier son. Une étape non mesurée vaut `null` : par exemple, un tour tapé
+au clavier n'a pas de fin de parole. Le message est facultatif à traiter. Il ne contient
+que des durées, jamais de donnée clinique.
   `live.onSessionConfig(cb)` rejoue le mode même si vous vous abonnez après l'ouverture.
 
 ## Étape 3 — Récupérer le résultat (votre backend)
