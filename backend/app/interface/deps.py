@@ -90,6 +90,15 @@ def token_service() -> EphemeralTokenPort:
 
 
 @lru_cache
+def voice_catalog():
+    """Catalogue des voix publiques (API-24.1), lu dans la configuration."""
+    from app.application.voices import VoiceCatalog
+
+    s = get_settings()
+    return VoiceCatalog(s.voices, s.default_voice)
+
+
+@lru_cache
 def result_store() -> SessionResultStore:
     return InMemorySessionResultStore(get_settings().result_retention_seconds)
 

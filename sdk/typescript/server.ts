@@ -1,8 +1,22 @@
 // SDK serveur (Node) pour Voice-to-Form Live (INT-5.3).
 // À utiliser depuis VOTRE backend : la clé API ne doit jamais atteindre le navigateur.
 
+export type SessionMode = "guide" | "ambiant" | "dictee";
+
+export interface Voice {
+  id: string;
+  label: string;
+  langue: string;
+  genre: string;
+  description: string;
+  /** « provisoire » tant que la voix définitive n'est pas en service. */
+  statut: "disponible" | "provisoire";
+}
+
 export interface SessionInfo {
   session_id: string;
+  mode: SessionMode;
+  voice: string;
   ws_url: string;
   token: string;
   language: "en" | "fr";
@@ -35,8 +49,20 @@ export class VoiceToForm {
   /** Crée une session live et renvoie le jeton à transmettre au frontend. */
   /** `mode` : "guide" (défaut, conversation), "ambiant" (écoute silencieuse jusqu'au récap)
    * ou "dictee" (le médecin dicte, questions ciblées seulement). */
-  createSession(formId: string, mode: "guide" | "ambiant" | "dictee" = "guide"): Promise<SessionInfo> {
-    return this.request<SessionInfo>("POST", "/v1/integration/sessions", { form_id: formId, mode });
+  createSession(formId: string, mode: SessionMode = "guide", voice?: string): Promise<SessionInfo> {
+    return this.request<SessionInfo>("POST", "/v1/integration/sessions", {
+      form_id: formId, mode, ...(voice ? { voice } : {}),
+    });
+  }
+
+  /** Voix proposées (identifiants stables, à passer à `createSession`). */
+  listVoices(): Promise<{ default: string; voices: Voice[] }> {
+    return this.request("GET", "/v1/voices");
+  }
+
+  /** Modes de session et leur description. */
+  listModes(): Promise<{ default: SessionMode; modes: { id: SessionMode; description: string }[] }> {
+    return this.request("GET", "/v1/modes");
   }
 
   /** Récupère le formulaire final (404 tant que la session n'est pas terminée). */

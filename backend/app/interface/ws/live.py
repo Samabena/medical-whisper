@@ -146,8 +146,11 @@ async def live(
     index = deps.phonetic_index()
     if index is not None and perso:
         index = index.with_extra(perso)
+    # Voix choisie par la plateforme (API-24.1) → voix du moteur ; sinon celle du compte.
+    choisie = deps.voice_catalog().get(session.voice)
+    voix = (choisie.tts if choisie else "") or account.voice_prompt
     agent_session = await agent.open(
-        persona=persona, voice=account.voice_prompt, language=langue, hotwords=hotwords
+        persona=persona, voice=voix, language=langue, hotwords=hotwords
     )
     metrics.incr("ws_connections")
 

@@ -96,6 +96,17 @@ Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` o
 
 Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
 
+### API publique v1 : voix, modes, contrat
+
+- `GET /v1/voices` (`list_voices()` / `listVoices()`) : voix proposées. Passez l'`id` à la
+  création : `create_session(form_id, voice="awa")`. Absent = voix par défaut ; inconnu = 422.
+  L'identifiant est stable : quand une voix passe de `provisoire` à `disponible` (voix
+  ivoirienne enregistrée), votre code ne change pas.
+- `GET /v1/modes` (`list_modes()` / `listModes()`) : les trois modes ci-dessus.
+- `GET /v1/openapi.json` : spécification OpenAPI des seules routes publiques (version
+  `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
+  Le protocole WebSocket est décrit dans ce document.
+
 ### Mode discret (messages `discreet`)
 
 Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent

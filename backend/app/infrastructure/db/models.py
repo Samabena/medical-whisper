@@ -87,6 +87,8 @@ class LiveSessionORM(Base):
     nb_corrections: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # PROD-23.1 : mode de l'agent (guide, ambiant, dictee).
     mode: Mapped[str] = mapped_column(String(16), nullable=False, default="guide", server_default="guide")
+    # API-24.1 : voix choisie par la plateforme (catalogue public).
+    voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class UsageRecordORM(Base):

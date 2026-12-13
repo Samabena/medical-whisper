@@ -141,6 +141,7 @@ class LiveSession:
     nb_epellations: int = 0
     nb_corrections: int = 0
     mode: SessionMode = SessionMode.GUIDE  # PROD-23.1
+    voice: str | None = None  # API-24.1 : identifiant du catalogue de voix publiques
 
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:

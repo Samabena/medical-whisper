@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from app.application.forms.schema import form_schema
+from app.application.voices import VoiceCatalog
 from app.application.ports.repositories import FormRepo, SessionRepo
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, LiveSession
-from app.domain.errors import NotFoundError
+from app.domain.errors import NotFoundError, ValidationError
 from app.domain.value_objects import SessionMode, SessionStatus
 
 
@@ -24,6 +25,8 @@ class StartLiveSessionResult:
     expires_at: datetime
     language: str
     form_schema: dict
+    mode: SessionMode = SessionMode.GUIDE
+    voice: str | None = None
 
 
 class StartLiveSession:
@@ -33,11 +36,13 @@ class StartLiveSession:
         sessions: SessionRepo,
         tokens: EphemeralTokenPort,
         ttl_seconds: int,
+        voices: VoiceCatalog | None = None,
     ) -> None:
         self._forms = forms
         self._sessions = sessions
         self._tokens = tokens
         self._ttl = ttl_seconds
+        self._voices = voices
 
     async def execute(
         self,
@@ -45,10 +50,13 @@ class StartLiveSession:
         form_id: str,
         practitioner_id: str | None = None,
         mode: SessionMode = SessionMode.GUIDE,
+        voice: str | None = None,
     ) -> StartLiveSessionResult:
         form = await self._forms.get(account.id, form_id)
         if form is None:
             raise NotFoundError(f"Formulaire {form_id!r} introuvable pour ce compte.")
+        if voice and self._voices is not None and voice not in self._voices:
+            raise ValidationError(f"Voix {voice!r} inconnue : voir GET /v1/voices.")
 
         expires_at = datetime.now(tz=timezone.utc) + timedelta(seconds=self._ttl)
         session = LiveSession(
@@ -58,6 +66,7 @@ class StartLiveSession:
             expires_at=expires_at,
             practitioner_id=practitioner_id or None,  # pseudonyme validé par le domaine
             mode=mode,
+            voice=voice or None,
         )
         await self._sessions.add(session)
 
@@ -69,4 +78,6 @@ class StartLiveSession:
             expires_at=jeton.expires_at,
             language=langue,
             form_schema=form_schema(form),
+            mode=mode,
+            voice=voice or None,
         )

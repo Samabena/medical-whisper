@@ -36,11 +36,14 @@ class CreerSessionRequete(BaseModel):
     # PROD-23.1 : « guide » (conversation, défaut), « ambiant » (écoute silencieuse jusqu'au
     # récap) ou « dictee » (le médecin dicte, questions en fin de dictée).
     mode: SessionMode = SessionMode.GUIDE
+    # API-24.1 : identifiant d'une voix de GET /v1/voices ; absent = voix par défaut.
+    voice: str | None = None
 
 
 class CreerSessionReponse(BaseModel):
     session_id: str
     mode: SessionMode
+    voice: str
     ws_url: str
     token: str
     language: str
@@ -83,13 +86,16 @@ async def creer_session(
     usage: UsageRepo = Depends(deps.usage_repo),
     config: Settings = Depends(deps.settings),
 ) -> CreerSessionReponse:
-    uc = StartLiveSession(forms, sessions, tokens, config.session_token_ttl_seconds)
-    res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode)
+    catalogue = deps.voice_catalog()
+    uc = StartLiveSession(forms, sessions, tokens, config.session_token_ttl_seconds, catalogue)
+    voix = body.voice or catalogue.default
+    res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode, voix)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).
     await usage.record(UsageRecord(account_id=account.id, endpoint="session_create"))
     return CreerSessionReponse(
         session_id=res.session_id,
         mode=body.mode,
+        voice=voix,
         ws_url=_ws_url(request, res.session_id),
         token=res.token,
         language=res.language,

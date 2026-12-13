@@ -34,14 +34,24 @@ class VoiceToFormClient:
             raise VoiceToFormError(resp.status_code, _safe_json(resp))
         return resp.json()
 
-    def create_session(self, form_id: str, mode: str = "guide") -> dict:
-        """Crée une session live. Renvoie {session_id, mode, ws_url, token, language, form_schema}.
+    def create_session(self, form_id: str, mode: str = "guide", voice: str | None = None) -> dict:
+        """Crée une session live. Renvoie {session_id, mode, voice, ws_url, token, language, form_schema}.
 
         `mode` : "guide" (conversation), "ambiant" (écoute silencieuse jusqu'au récap) ou
-        "dictee" (le médecin dicte, questions ciblées seulement)."""
-        return self._request(
-            "POST", "/v1/integration/sessions", json={"form_id": form_id, "mode": mode}
-        )
+        "dictee" (le médecin dicte, questions ciblées seulement).
+        `voice` : identifiant de `list_voices()` ; absent = voix par défaut."""
+        body: dict = {"form_id": form_id, "mode": mode}
+        if voice:
+            body["voice"] = voice
+        return self._request("POST", "/v1/integration/sessions", json=body)
+
+    def list_voices(self) -> dict:
+        """Voix proposées : {default, voices: [{id, label, langue, genre, description, statut}]}."""
+        return self._request("GET", "/v1/voices")
+
+    def list_modes(self) -> dict:
+        """Modes de session : {default, modes: [{id, description}]}."""
+        return self._request("GET", "/v1/modes")
 
     def get_result(self, session_id: str) -> dict:
         """Récupère le formulaire final. 404 tant que la session n'est pas terminée."""
