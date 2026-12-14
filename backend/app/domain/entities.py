@@ -308,3 +308,38 @@ class PractitionerTerm:
                 f"Domaine {self.domain!r} refusé : le lexique d'un médecin n'accepte que "
                 f"{', '.join(PRACTITIONER_DOMAINS)} (jamais de noms de personnes)."
             )
+
+
+@dataclass
+class CommitteeMember:
+    """Médecin du comité médical (OPS-25.4) : valide la table des alertes et le lexique.
+
+    Données professionnelles seulement (nom, spécialité) ; jamais de patient."""
+
+    nom: str
+    specialite: str = ""
+    actif: bool = True
+    id: int | None = None
+    cree_a: datetime = field(default_factory=_now)
+
+    def __post_init__(self) -> None:
+        self.nom = (self.nom or "").strip()
+        if not self.nom:
+            raise ValidationError("Nom du médecin requis.")
+
+
+@dataclass
+class CommitteeDecision:
+    """Avis d'un médecin du comité sur UNE version d'un référentiel (OPS-25.4).
+
+    `version` = empreinte du contenu : toute modification du référentiel crée une nouvelle
+    version, à revalider. Historique conservé : le dernier avis d'un médecin fait foi."""
+
+    referentiel: str  # « alertes » ou « lexique »
+    version: str
+    member_id: int
+    approuve: bool
+    commentaire: str = ""
+    saisi_par: str = ""  # administrateur qui a consigné l'avis
+    id: int | None = None
+    horodatage: datetime = field(default_factory=_now)

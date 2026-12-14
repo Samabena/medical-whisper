@@ -184,3 +184,30 @@ class PractitionerTermORM(Base):
     occurrences: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     maj_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CommitteeMemberORM(Base):
+    """Médecin du comité médical (OPS-25.4)."""
+
+    __tablename__ = "committee_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nom: Mapped[str] = mapped_column(String(120), nullable=False)
+    specialite: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CommitteeDecisionORM(Base):
+    """Avis du comité sur une version (empreinte) d'un référentiel ; historique conservé."""
+
+    __tablename__ = "committee_decisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    referentiel: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("committee_members.id"), nullable=False)
+    approuve: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    commentaire: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    saisi_par: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

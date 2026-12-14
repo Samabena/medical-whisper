@@ -57,10 +57,32 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 settings.result_retention_seconds, couvertes, len(RETRY_DELAYS_S) + 1,
             )
         logger.info("Webhooks actifs (file %s).", settings.webhook_queue_backend)
+    await _charger_statut_du_comite(settings)
     logger.info("Prêt en %.3f s.", time.perf_counter() - debut)
     yield
     if worker is not None:
         await worker.stop()
+
+
+async def _charger_statut_du_comite(settings) -> None:
+    """OPS-25.4 : statut des versions en service (alertes, lexique) lu en base au démarrage."""
+    from app.application.committee import LEXIQUE, VALIDEE, MedicalCommittee
+    from app.infrastructure.db.committee_repo import SqlCommitteeRepo
+    from app.infrastructure.db.engine import get_sessionmaker
+    from app.infrastructure.stt.lexicon import load_lexicon
+
+    try:
+        async with get_sessionmaker()() as session:
+            statuts = await MedicalCommittee(
+                SqlCommitteeRepo(session), load_lexicon(settings.stt_lexicon_dir),
+                requis=settings.committee_required_approvals,
+            ).rafraichir()
+    except Exception as exc:  # noqa: BLE001 — base indisponible : statuts « brouillon »
+        logger.warning("Statut du comité médical illisible (%s) : référentiels en brouillon.", exc)
+        return
+    logger.info("Comité médical : %s", statuts)
+    if settings.real_patient_data and statuts[LEXIQUE] != VALIDEE:
+        logger.error("Données réelles avec un lexique NON validé par le comité médical (%s).", statuts[LEXIQUE])
 
 
 def create_app() -> FastAPI:
@@ -99,6 +121,7 @@ def create_app() -> FastAPI:
     from app.interface.api import (
         admin,
         admin_accounts,
+        admin_committee,
         admin_forms,
         admin_practitioners,
         admin_webhooks,
@@ -117,6 +140,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_webhooks.router)
     app.include_router(admin_practitioners.router)
     app.include_router(admin_forms.router)
+    app.include_router(admin_committee.router)
     app.include_router(ops.router)
     app.include_router(live.router)
 

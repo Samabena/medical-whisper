@@ -143,6 +143,8 @@ class Settings(BaseSettings):
     admin_password_hash: str = ""  # OU hash argon2 (prod) — prioritaire s'il est fourni
     admin_access_ttl_minutes: int = 30
     admin_refresh_ttl_days: int = 7
+    # OPS-25.4 : approbations du comité médical pour valider une version d'un référentiel.
+    committee_required_approvals: int = 3
     admin_login_attempts_per_15_minutes: int = 10  # SEC-25.3 : force brute sur l'Admin
     rate_limit_per_minute: int = 120
     # Clé Fernet de chiffrement des secrets de webhook (EPIC 16), obligatoire pour les activer.
