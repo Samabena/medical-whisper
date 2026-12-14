@@ -153,7 +153,9 @@ curl -s -X POST ${base}/v1/integration/sessions \\
             </li>
             <li>
               <h3>Faites parler le médecin dans le navigateur</h3>
-              <p className="dj-note">Transmettez <code className="djp-mono">ws_url</code> et <code className="djp-mono">token</code> à votre page, puis ouvrez la session avec le SDK navigateur (sdk/typescript/browser.ts). Pour essayer sans coder, la console <a href="/demo">/demo</a> fait exactement cela.</p>
+              <p className="dj-note">Le plus simple : le widget, en une ligne. <code className="djp-mono">session-url</code> pointe vers un endpoint de votre backend qui crée la session (étape 2) et renvoie sa réponse. Ajoutez l'origine de votre site aux origines autorisées de votre compte.</p>
+              <Code>{`<script type="module" src="${base}/widget/djeli-session.js"></script><djeli-session session-url="/api/djeli-session" mode="guide" voice="awa"></djeli-session>`}</Code>
+              <p className="dj-note">Pour une interface sur mesure, le SDK navigateur (sdk/typescript/browser.ts) donne accès aux mêmes événements. Pour essayer sans coder : la console <a href="/demo">/demo</a>.</p>
               <Code>{`import { startLiveSession } from "./browser";
 
 const live = await startLiveSession(session.ws_url, session.token);

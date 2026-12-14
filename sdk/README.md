@@ -107,6 +107,33 @@ Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocal
   `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
   Le protocole WebSocket est décrit dans ce document.
 
+### Widget intégrable `<djeli-session>` (une ligne)
+
+```html
+<script type="module" src="https://VOTRE-DJELI/widget/djeli-session.js"></script><djeli-session session-url="/api/djeli-session" mode="guide" voice="awa"></djeli-session>
+```
+
+- `session-url` : un endpoint de **votre** backend. Il reçoit `{"mode", "voice"}` en POST
+  (cookies de votre site inclus), crée la session avec votre clé API
+  (`POST /v1/integration/sessions`) et renvoie la réponse telle quelle. La clé API ne
+  touche jamais le navigateur.
+- Variante : attributs `ws-url` et `token` si votre page a déjà le jeton éphémère.
+- Le médecin clique sur **Démarrer** (le navigateur exige un geste pour ouvrir le micro).
+  Le widget affiche l'état de l'agent, sa dernière phrase, les champs notés, le
+  récapitulatif, et propose **Mode discret** et **Terminer**.
+- Événements (remontent jusqu'à `document`) : `djeli-ready {session_id}`,
+  `djeli-form-state {form}`, `djeli-awaiting-confirmation {recap}`,
+  `djeli-final {statut, form}`, `djeli-error {message}`, `djeli-end`.
+  Méthodes : `start()`, `stop()`.
+- Ajoutez l'origine de votre site à la liste des origines autorisées de votre compte
+  (le WebSocket est refusé sinon). Le micro exige HTTPS.
+- Pour un script classique (sans module) : `/widget/djeli-session.iife.js`.
+
+```js
+document.querySelector("djeli-session")
+  .addEventListener("djeli-final", (e) => enregistrerDossier(e.detail.form));
+```
+
 ### Portail développeurs et clés de test (sandbox)
 
 Le portail `/dev` (connexion avec votre clé API) propose le parcours « première session en
