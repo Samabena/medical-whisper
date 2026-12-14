@@ -75,6 +75,11 @@ export class VoiceToForm {
     return this.request("GET", `/v1/audit?${q}`);
   }
 
+  /** Consommation par jour (UTC) : sessions, validées, minutes d'audio et de connexion. */
+  usage(days = 30): Promise<{ depuis: string; jours: Record<string, unknown>[]; total: Record<string, number> }> {
+    return this.request("GET", `/v1/usage?days=${days}`);
+  }
+
   /** Modes de session et leur description. */
   listModes(): Promise<{ default: SessionMode; modes: { id: SessionMode; description: string }[] }> {
     return this.request("GET", "/v1/modes");

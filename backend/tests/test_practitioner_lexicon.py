@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.fakes import InMemoryAuditRepo  # API-24.6 : trace de fin de session
+
 import asyncio
 
 import pytest
@@ -152,6 +154,7 @@ def _client():
     app.dependency_overrides[deps.require_admin] = lambda: "admin@local"
     app.dependency_overrides[deps.practitioner_lexicon] = lambda: PractitionerLexicon(repo)
     app.dependency_overrides[deps.session_repo] = lambda: sessions
+    app.dependency_overrides[deps.audit_repo] = lambda: InMemoryAuditRepo()
     return TestClient(app), repo, sessions
 
 

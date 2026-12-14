@@ -179,6 +179,14 @@ export interface PortalDelivery {
 export interface PortalAuditEvent {
   id: number; at: string; action: string; acteur: string; cible: string; details: Record<string, unknown>;
 }
+export interface PortalUsageDay {
+  jour: string; sessions: number; sessions_sandbox: number; validees: number;
+  minutes_audio: number; minutes_connexion: number;
+}
+export interface PortalUsage {
+  depuis: string; jours: PortalUsageDay[];
+  total: Omit<PortalUsageDay, "jour">;
+}
 const keyFetch = (apiKey: string, path: string, init: RequestInit = {}) =>
   fetch(path, {
     ...init,
@@ -199,6 +207,7 @@ export const portalApi = {
   replay: (k: string, eventId: string): Promise<{ event_id: string }> =>
     keyFetch(k, `/v1/webhook/deliveries/${eventId}/replay`, { method: "POST" }),
   audit: (k: string): Promise<{ events: PortalAuditEvent[] }> => keyFetch(k, "/v1/audit?limit=50"),
+  usage: (k: string, days = 30): Promise<PortalUsage> => keyFetch(k, `/v1/usage?days=${days}`),
 };
 
 // --- Webhooks (EPIC 16) ----------------------------------------------------

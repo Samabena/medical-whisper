@@ -10,14 +10,15 @@ import {
   type PortalKey,
   type PortalOverview,
   type PortalSession,
+  type PortalUsage,
 } from "../api/client";
 import "../demo/demo.css";
 import "../demo/portal.css";
 
 const KEY_STORAGE = "djeli-portal-key";
-type Onglet = "demarrer" | "cles" | "sessions" | "webhooks" | "audit";
+type Onglet = "demarrer" | "cles" | "sessions" | "conso" | "webhooks" | "audit";
 const ONGLETS: [Onglet, string][] = [
-  ["demarrer", "Démarrer"], ["cles", "Clés"], ["sessions", "Sessions"], ["webhooks", "Webhooks"], ["audit", "Journal"],
+  ["demarrer", "Démarrer"], ["cles", "Clés"], ["sessions", "Sessions"], ["conso", "Consommation"], ["webhooks", "Webhooks"], ["audit", "Journal"],
 ];
 
 const date = (iso: string) => new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -56,6 +57,7 @@ export function DeveloperPortalPage() {
   const [webhook, setWebhook] = useState<Awaited<ReturnType<typeof portalApi.webhook>>>(null);
   const [livraisons, setLivraisons] = useState<PortalDelivery[]>([]);
   const [audit, setAudit] = useState<PortalAuditEvent[]>([]);
+  const [conso, setConso] = useState<PortalUsage | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const base = window.location.origin;
@@ -65,8 +67,10 @@ export function DeveloperPortalPage() {
     try {
       const v = await portalApi.overview(k);
       setVue(v);
-      const [c, s, a] = await Promise.all([portalApi.keys(k), portalApi.sessions(k), portalApi.audit(k)]);
-      setCles(c); setSessions(s); setAudit(a.events);
+      const [c, s, a, u] = await Promise.all([
+        portalApi.keys(k), portalApi.sessions(k), portalApi.audit(k), portalApi.usage(k, 30),
+      ]);
+      setCles(c); setSessions(s); setAudit(a.events); setConso(u);
       if (v.webhooks_disponibles) {
         const [w, l] = await Promise.all([portalApi.webhook(k), portalApi.deliveries(k)]);
         setWebhook(w); setLivraisons(l);
@@ -221,6 +225,34 @@ live.onFinal((final) => enregistrer(final));`}</Code>
                       <td>{s.epellations}</td><td>{s.corrections}</td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {onglet === "conso" && conso && (
+          <section className="dj-panel">
+            <div className="dj-panel-head"><h2>Consommation · 30 derniers jours</h2></div>
+            <p className="dj-note">Suivi seulement, aucune facturation. Minutes d'audio : voix du médecin reçue par Djeli. Minutes de connexion : durée des sessions ouvertes. Jours en UTC.</p>
+            <div className="djp-stats">
+              <div className="djp-stat"><div className="n">{conso.total.sessions}</div><div className="l">sessions de production</div></div>
+              <div className="djp-stat"><div className="n">{conso.total.validees}</div><div className="l">dossiers validés à la voix</div></div>
+              <div className="djp-stat"><div className="n">{conso.total.minutes_audio.toLocaleString("fr-FR")}</div><div className="l">minutes d'audio</div></div>
+              <div className="djp-stat"><div className="n">{conso.total.sessions_sandbox}</div><div className="l">sessions de test</div></div>
+            </div>
+            <div className="djp-scroll">
+              <table className="djp-table">
+                <thead><tr><th>Jour</th><th>Sessions</th><th>Test</th><th>Validées</th><th>Min. audio</th><th>Min. connexion</th></tr></thead>
+                <tbody>
+                  {[...conso.jours].reverse().filter((j) => j.sessions || j.sessions_sandbox).map((j) => (
+                    <tr key={j.jour}>
+                      <td>{new Date(`${j.jour}T00:00:00Z`).toLocaleDateString("fr-FR", { timeZone: "UTC" })}</td>
+                      <td>{j.sessions}</td><td>{j.sessions_sandbox}</td><td>{j.validees}</td>
+                      <td>{j.minutes_audio.toLocaleString("fr-FR")}</td><td>{j.minutes_connexion.toLocaleString("fr-FR")}</td>
+                    </tr>
+                  ))}
+                  {conso.total.sessions + conso.total.sessions_sandbox === 0 && <tr><td colSpan={6} className="dj-note">Aucune session sur la période.</td></tr>}
                 </tbody>
               </table>
             </div>

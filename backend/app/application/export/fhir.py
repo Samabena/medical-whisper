@@ -13,6 +13,7 @@ Choix de correspondance :
   lettres) est rendue en `valueString` et marquée, plutôt que perdue ;
 - la confiance « incertain » est portée par une extension sur l'item (FHIR n'a pas de champ
   natif pour la confiance d'une saisie) ;
+- `authored` : fin de la session (moment de la validation vocale), sinon son ouverture ;
 - le médecin n'est désigné que par son pseudonyme (`author.identifier`) : jamais un nom.
 """
 

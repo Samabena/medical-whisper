@@ -140,6 +140,9 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         mode=SessionMode(o.mode or SessionMode.GUIDE.value),
         voice=o.voice,
         sandbox=bool(o.sandbox),
+        ouverte_a=o.ouverte_a,
+        terminee_a=o.terminee_a,
+        audio_secondes=float(o.audio_secondes or 0.0),
     )
 
 

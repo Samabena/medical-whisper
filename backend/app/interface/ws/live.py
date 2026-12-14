@@ -18,7 +18,7 @@ from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.replay import ReplayGuard
-from app.application.ports.repositories import AccountRepo, FormRepo, SessionRepo
+from app.application.ports.repositories import AccountRepo, AuditRepo, FormRepo, SessionRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.speech_agent import SpeechAgentPort, server_vad_of
 from app.application.coherence.checker import CoherenceChecker
@@ -26,6 +26,7 @@ from app.application.lexicon.practitioner import PractitionerLexicon
 from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.errors import UnauthorizedError
+from app.domain.entities import AuditEvent
 from app.domain.value_objects import SessionStatus
 from app.infrastructure.config import Settings
 from app.interface import deps
@@ -44,12 +45,14 @@ class StarletteClientConnection:
 
     def __init__(self, ws: WebSocket) -> None:
         self._ws = ws
+        self.audio_bytes = 0  # API-24.6 : volume d'audio reçu (compté, jamais gardé)
 
     async def receive(self) -> ClientMessage:
         msg = await self._ws.receive()
         if msg.get("type") == "websocket.disconnect":
             return Closed()
         if msg.get("bytes") is not None:
+            self.audio_bytes += len(msg["bytes"])
             return AudioFrame(msg["bytes"])
         if msg.get("text") is not None:
             try:
@@ -95,6 +98,7 @@ async def live(
     metrics: Metrics = Depends(deps.metrics),
     config: Settings = Depends(deps.settings),
     practitioner_lexicon: PractitionerLexicon = Depends(deps.practitioner_lexicon),
+    audit: AuditRepo = Depends(deps.audit_repo),
 ) -> None:
     # 1) Jeton : signature/expiration + correspondance session + usage unique.
     try:
@@ -132,6 +136,7 @@ async def live(
     # API-24.2 : la session compte désormais comme « ouverte » (quota de sessions simultanées)
     # jusqu'à sa clôture (completed / closed).
     session.statut = SessionStatus.ACTIVE
+    session.ouverte_a = datetime.now(tz=timezone.utc)
     try:
         await sessions.update(session)
     except Exception as exc:  # noqa: BLE001 — le quota ne doit pas empêcher la consultation
@@ -196,3 +201,21 @@ async def live(
             await conn.close()
         except Exception:  # noqa: BLE001
             pass
+    finally:
+        await _enregistrer_consommation(session, conn, config, sessions, audit)
+
+
+async def _enregistrer_consommation(session, conn, config, sessions, audit) -> None:
+    """API-24.6 : fin de session, secondes d'audio du médecin, trace d'audit (métadonnées)."""
+    session.terminee_a = datetime.now(tz=timezone.utc)
+    session.audio_secondes = round(conn.audio_bytes / (2 * config.client_audio_sample_rate), 2)
+    duree = (session.terminee_a - session.ouverte_a).total_seconds() if session.ouverte_a else 0.0
+    try:
+        await sessions.update(session)
+        await audit.add(AuditEvent(
+            account_id=session.account_id, action="session.ended", acteur="systeme", cible=session.id,
+            details={"statut": session.statut.value, "audio_s": session.audio_secondes,
+                     "duree_s": round(duree, 1), "sandbox": session.sandbox},
+        ))
+    except Exception as exc:  # noqa: BLE001 — la consommation ne doit pas casser la clôture
+        logger.warning("Session %s : consommation non enregistrée (%s)", session.id, exc)

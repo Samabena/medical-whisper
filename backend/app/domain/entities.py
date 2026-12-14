@@ -148,6 +148,11 @@ class LiveSession:
     mode: SessionMode = SessionMode.GUIDE  # PROD-23.1
     voice: str | None = None  # API-24.1 : identifiant du catalogue de voix publiques
     sandbox: bool = False  # API-24.3 : session ouverte avec une clé de test
+    # API-24.6 : consommation (métadonnées) — ouverture et fin du WebSocket, secondes d'audio
+    # reçues du médecin. Jamais l'audio lui-même.
+    ouverte_a: datetime | None = None
+    terminee_a: datetime | None = None
+    audio_secondes: float = 0.0
 
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:

@@ -116,6 +116,10 @@ class InMemorySessionRepo:
         return sum(1 for s in self._items.values() if s.account_id == account_id and s.cree_a >= since
                    and (sandbox is None or s.sandbox == sandbox))
 
+    async def list_since(self, account_id: int, since) -> list[LiveSession]:
+        lignes = [s for s in self._items.values() if s.account_id == account_id and s.cree_a >= since]
+        return sorted(lignes, key=lambda s: s.cree_a)
+
     async def list_recent(self, account_id: int, limit: int = 50) -> list[LiveSession]:
         lignes = [s for s in self._items.values() if s.account_id == account_id]
         return sorted(lignes, key=lambda s: s.cree_a, reverse=True)[:limit]

@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -96,6 +97,10 @@ class LiveSessionORM(Base):
     voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # API-24.3 : session ouverte avec une clé de test.
     sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    # API-24.6 : consommation (métadonnées).
+    ouverte_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terminee_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    audio_secondes: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
 
 
 class UsageRecordORM(Base):

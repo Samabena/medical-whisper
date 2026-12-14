@@ -153,5 +153,6 @@ async def recuperer_resultat(
     form = await forms.get(account.id, session.form_id)
     if form is None:
         raise NotFoundError(f"Formulaire {session.form_id!r} introuvable : export FHIR impossible.")
-    corps = questionnaire_response(form, session, result, _base_url(request))
+    # « authored » = fin de la session (validation vocale) quand elle est connue.
+    corps = questionnaire_response(form, session, result, _base_url(request), authored=session.terminee_a)
     return JSONResponse(corps, media_type=FHIR_MEDIA_TYPE)

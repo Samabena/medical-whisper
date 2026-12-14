@@ -172,6 +172,9 @@ class SqlSessionRepo:
             mode=session.mode.value,
             voice=session.voice,
             sandbox=session.sandbox,
+            ouverte_a=session.ouverte_a,
+            terminee_a=session.terminee_a,
+            audio_secondes=session.audio_secondes,
         )
         self._s.add(orm)
         await self._s.commit()
@@ -189,6 +192,9 @@ class SqlSessionRepo:
         orm.expires_at = session.expires_at
         orm.nb_epellations = session.nb_epellations
         orm.nb_corrections = session.nb_corrections
+        orm.ouverte_a = session.ouverte_a
+        orm.terminee_a = session.terminee_a
+        orm.audio_secondes = session.audio_secondes
         await self._s.commit()
         return session
 
@@ -216,6 +222,14 @@ class SqlSessionRepo:
             ),
         )
         return int((await self._s.execute(q)).scalar_one())
+
+    async def list_since(self, account_id: int, since: datetime) -> list[LiveSession]:
+        q = (
+            select(LiveSessionORM)
+            .where(LiveSessionORM.account_id == account_id, LiveSessionORM.cree_a >= since)
+            .order_by(LiveSessionORM.cree_a)
+        )
+        return [m.session_to_domain(o) for o in (await self._s.execute(q)).scalars().all()]
 
     async def list_recent(self, account_id: int, limit: int = 50) -> list[LiveSession]:
         q = (

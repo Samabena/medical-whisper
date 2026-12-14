@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.domain.entities import UsageRecord
 from app.interface import deps
 from app.interface.main import create_app
-from tests.fakes import InMemoryUsageRepo
+from tests.fakes import InMemorySessionRepo, InMemoryUsageRepo
 
 
 def test_metrics_endpoint(client):
@@ -26,9 +26,12 @@ def test_usage_admin():
 
     app = create_app()
     app.dependency_overrides[deps.usage_repo] = lambda: usage
+    app.dependency_overrides[deps.session_repo] = lambda: InMemorySessionRepo()
     app.dependency_overrides[deps.require_admin] = lambda: "admin@local"
     client = TestClient(app)
 
     r = client.get("/admin/api/accounts/1/usage")
     assert r.status_code == 200
-    assert r.json() == {"account_id": 1, "counts": {"session_create": 2}}
+    corps = r.json()
+    assert corps["account_id"] == 1 and corps["counts"] == {"session_create": 2}
+    assert len(corps["rapport"]["jours"]) == 30  # API-24.6 : rapport par jour

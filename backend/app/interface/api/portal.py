@@ -6,6 +6,7 @@
                                          production restent créées par l'équipe Djeli.
 - DELETE /v1/portal/keys/{id}         → révoque une clé sandbox (jamais celle en cours d'usage).
 - GET    /v1/sessions                 → sessions récentes (métadonnées, jamais de contenu).
+- GET    /v1/usage                    → consommation par jour (API-24.6).
 - GET    /v1/webhook                  → configuration du webhook (sans secret).
 - GET    /v1/webhook/deliveries       → journal des livraisons.
 - POST   /v1/webhook/test             → envoie un `webhook.test`.
@@ -31,6 +32,7 @@ from app.application.ports.repositories import (
 )
 from app.application.ports.security import KeyHasher
 from app.application.webhooks.publisher import WebhookPublisher
+from app.application.usage_report import debut_periode, usage_report
 from app.application.webhooks.replay import ReplayDelivery
 from app.domain.entities import Account, ApiKey, AuditEvent
 from app.domain.errors import ForbiddenError, NotFoundError, ServiceUnavailableError
@@ -129,6 +131,18 @@ async def revoquer_cle_sandbox(
     return _cle_out(revoquee, cle)
 
 
+# --- Consommation (API-24.6) ------------------------------------------------------------
+@router.get("/usage")
+async def consommation(
+    days: int = Query(30, ge=1, le=90),
+    account: Account = Depends(deps.current_account),
+    sessions: SessionRepo = Depends(deps.session_repo),
+) -> dict:
+    """Sessions et minutes d'audio par jour (UTC). Suivi seulement : aucune facturation."""
+    liste = await sessions.list_since(account.id, debut_periode(days))
+    return usage_report(liste, days)
+
+
 # --- Sessions récentes ---------------------------------------------------------------
 @router.get("/sessions")
 async def sessions_recentes(
@@ -143,6 +157,8 @@ async def sessions_recentes(
             "voice": s.voice, "sandbox": s.sandbox, "cree_a": s.cree_a.isoformat(),
             "practitioner_id": s.practitioner_id, "epellations": s.nb_epellations,
             "corrections": s.nb_corrections,
+            "audio_secondes": s.audio_secondes,
+            "terminee_a": s.terminee_a.isoformat() if s.terminee_a else None,
         }
         for s in await sessions.list_recent(account.id, limit)
     ]

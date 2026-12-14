@@ -169,7 +169,8 @@ qu'il fait passe par l'API, utilisable aussi depuis votre code :
 |---|---|
 | `GET /v1/portal/overview` | compte, quotas, consommation du jour, type de la clé utilisée |
 | `GET/POST /v1/portal/keys`, `DELETE /v1/portal/keys/{id}` | lister ; créer une clé **de test** (affichée une fois) ; révoquer une clé de test |
-| `GET /v1/sessions` | sessions récentes (métadonnées : statut, mode, voix, sandbox…) |
+| `GET /v1/sessions` | sessions récentes (métadonnées : statut, mode, voix, sandbox, secondes d'audio…) |
+| `GET /v1/usage?days=30` | consommation par jour UTC : sessions (production, test), dossiers validés, minutes d'audio du médecin, minutes de connexion ; `usage()` dans les SDK. Suivi seulement, aucune facturation |
 | `GET /v1/webhook`, `GET /v1/webhook/deliveries` | configuration (sans secret) et journal des livraisons |
 | `POST /v1/webhook/test` | envoie un `webhook.test` |
 | `POST /v1/webhook/deliveries/{event_id}/replay` | rejoue une livraison |

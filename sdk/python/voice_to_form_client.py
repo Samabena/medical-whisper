@@ -57,6 +57,11 @@ class VoiceToFormClient:
             params["before"] = before
         return self._request("GET", "/v1/audit", params=params)
 
+    def usage(self, days: int = 30) -> dict:
+        """Consommation par jour (UTC) : sessions, dossiers validés, minutes d'audio et de
+        connexion ; `total` sur la période. Suivi seulement, aucune facturation."""
+        return self._request("GET", "/v1/usage", params={"days": days})
+
     def list_modes(self) -> dict:
         """Modes de session : {default, modes: [{id, description}]}."""
         return self._request("GET", "/v1/modes")

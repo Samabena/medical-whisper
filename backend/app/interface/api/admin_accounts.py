@@ -14,7 +14,7 @@ from app.application.admin.accounts import (
     UpdateAccount,
 )
 from app.application.admin.api_keys import CreateApiKey, ListApiKeys, RevokeApiKey
-from app.application.ports.repositories import AccountRepo, ApiKeyRepo, AuditRepo, UsageRepo
+from app.application.ports.repositories import AccountRepo, ApiKeyRepo, AuditRepo, SessionRepo, UsageRepo
 from app.application.ports.security import KeyHasher
 from app.domain.entities import Account, ApiKey, AuditEvent
 from app.domain.value_objects import Language
@@ -203,6 +203,16 @@ async def audit_compte(
 
 # --- Usage (métadonnées de facturation, OBS-10.2) -------------------------
 @router.get("/accounts/{account_id}/usage")
-async def usage_compte(account_id: int, usage: UsageRepo = Depends(deps.usage_repo)) -> dict:
+async def usage_compte(
+    account_id: int,
+    days: int = 30,
+    usage: UsageRepo = Depends(deps.usage_repo),
+    sessions: SessionRepo = Depends(deps.session_repo),
+) -> dict:
+    from app.application.usage_report import debut_periode, usage_report
+
     counts = await usage.count_by_endpoint(account_id)
-    return {"account_id": account_id, "counts": counts}
+    jours = min(max(days, 1), 90)
+    # API-24.6 : sessions et minutes d'audio par jour (suivi, pas de facturation).
+    rapport = usage_report(await sessions.list_since(account_id, debut_periode(jours)), jours)
+    return {"account_id": account_id, "counts": counts, "rapport": rapport}
