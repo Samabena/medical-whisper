@@ -234,7 +234,9 @@ export function DemoPage() {
     ? finalStatut ? "Session terminée" : "Connexion…"
     : discreet && !speaking ? `${ASSISTANTE} reste discrète`
     : speaking ? `${ASSISTANTE} parle` : thinking ? `${ASSISTANTE} réfléchit…` : `${ASSISTANTE} vous écoute`;
-  const etatLigne = discreet
+  const etatLigne = status === "done"
+    ? finalStatut === "termine" ? "Le dossier est validé. La plateforme peut le récupérer." : "Le dossier est resté incomplet."
+    : discreet
     ? "Parlez avec votre patient : je note en silence et je reprends au récapitulatif."
     : speaking
     ? "Parlez pour l'interrompre : elle se tait aussitôt."
@@ -377,7 +379,7 @@ export function DemoPage() {
         </section>
 
         <section aria-label="Formulaire" className="dj-panel dj-col-form" style={{ padding: 24, gap: 18 }}>
-          <div className="dj-panel-head" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div className="dj-panel-head" style={{ alignItems: "flex-end" }}>
             <div>
               <h1 style={{ fontSize: 28 }}>{titre}</h1>
               <p style={{ fontSize: 14, color: "var(--doux)" }}>

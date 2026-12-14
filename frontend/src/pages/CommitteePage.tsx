@@ -43,7 +43,7 @@ export function CommitteePage() {
         actions={<Button variant="primary" onClick={() => setNouveau(true)}><IconPlus size={16} /> Ajouter un médecin</Button>}
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, marginBottom: 16 }}>
+      <div className="card-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, marginBottom: 16 }}>
         {refs.map((r) => (
           <Card key={r.referentiel}>
             <CardHeader

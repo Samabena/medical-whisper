@@ -23,9 +23,16 @@ vraie consultation avant de basculer la prod (DEP-14.8). Deux volets :
   AGENT_BACKEND=openai_compat
   EXTRACTOR_BACKEND=openai_compat
   CORRECTOR_BACKEND=openai_compat
-  TTS_BACKEND=piper_http                # ou piper
+  TTS_BACKEND=piper_http                # pas « piper » : il recharge la voix à chaque phrase (~6 s)
+  PIPER_URL=http://127.0.0.1:5000
   ```
 
+- Serveur Piper démarré (voix gardée en mémoire, ~0,3 s par phrase), depuis la racine du dépôt :
+
+  ```powershell
+  $env:PIPER_VOICE = "$PWD\backend\voices\fr_FR-siwis-medium.onnx"
+  backend\.venv\Scripts\python.exe piper-server\server.py --host 127.0.0.1 --port 5000
+  ```
 - Un compte et le formulaire `consultation` : `python scripts/seed_dev.py` (affiche une clé API).
 - Au démarrage, le backend doit journaliser `agent vocal=omni`. La console affiche alors
   « Écoute : détection de parole côté serveur (Silero) ».
