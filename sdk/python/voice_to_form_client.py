@@ -61,9 +61,16 @@ class VoiceToFormClient:
         """Modes de session : {default, modes: [{id, description}]}."""
         return self._request("GET", "/v1/modes")
 
-    def get_result(self, session_id: str) -> dict:
-        """Récupère le formulaire final. 404 tant que la session n'est pas terminée."""
-        return self._request("GET", f"/v1/integration/sessions/{session_id}/result")
+    def get_result(self, session_id: str, format: str = "json") -> dict:
+        """Récupère le formulaire final. 404 tant que la session n'est pas terminée.
+
+        `format="fhir"` : QuestionnaireResponse FHIR R4 au lieu du JSON Djeli."""
+        params = {"format": format} if format != "json" else None
+        return self._request("GET", f"/v1/integration/sessions/{session_id}/result", params=params)
+
+    def get_questionnaire(self, form_id: str) -> dict:
+        """Définition du formulaire en Questionnaire FHIR R4 (référencée par les réponses)."""
+        return self._request("GET", f"/v1/integration/forms/{form_id}", params={"format": "fhir"})
 
 
 def _safe_json(resp: httpx.Response) -> Any:

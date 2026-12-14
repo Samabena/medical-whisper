@@ -166,6 +166,7 @@ live.onFinal((final) => enregistrer(final));`}</Code>
               <h3>Recevez le dossier validé</h3>
               <p className="dj-note">À la validation vocale, Djeli envoie <code className="djp-mono">session.completed</code> à votre webhook (signé). Récupérez ensuite le formulaire :</p>
               <Code>{`curl -s ${base}/v1/integration/sessions/$SESSION_ID/result -H "X-API-Key: $DJELI_KEY"`}</Code>
+              <p className="dj-note">Votre dossier patient parle FHIR ? Ajoutez <code className="djp-mono">?format=fhir</code> : vous recevez un QuestionnaireResponse R4.</p>
               {vue?.webhooks_disponibles && (webhook
                 ? <div><button type="button" className="dj-btn dj-btn-ghost" onClick={() => void action(() => portalApi.testWebhook(apiKey), "Événement webhook.test envoyé : voyez l'onglet Webhooks.")}>Envoyer un webhook de test à {webhook.hote}</button></div>
                 : <p className="dj-note">Pas encore de webhook : demandez sa configuration (URL HTTPS) à l'équipe Djeli.</p>)}

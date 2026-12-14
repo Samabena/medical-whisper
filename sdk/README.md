@@ -107,6 +107,31 @@ Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocal
   `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
   Le protocole WebSocket est décrit dans ce document.
 
+### Sortie FHIR R4 (QuestionnaireResponse)
+
+Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à chaque appel :
+`GET /v1/integration/sessions/{id}/result?format=fhir` (ou en-tête
+`Accept: application/fhir+json`) ; SDK : `get_result(id, format="fhir")` /
+`getResult(id, "fhir")`. La définition du formulaire est disponible en `Questionnaire` :
+`GET /v1/integration/forms/{form_id}?format=fhir` (`get_questionnaire()` / `getQuestionnaire()`).
+
+| Champ Djeli | Item FHIR | Réponse |
+|---|---|---|
+| `string` / `text` | `string` / `text` | `valueString` |
+| `date` | `date` | `valueDate` (« 03/05/1982 » → `1982-05-03`) |
+| `int` / `number` | `integer` / `decimal` | `valueInteger` / `valueDecimal` (« 38,5 » → 38.5) |
+| `enum` | `choice` (answerOption en Coding) | `valueCoding` |
+| `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
+
+- `status` : `completed` si le médecin a validé à la voix, `in-progress` sinon.
+- Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
+  `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`). Une valeur qui ne se
+  convertit pas au type attendu est gardée en `valueString`, marquée
+  `…/StructureDefinition/valeur-non-convertie`.
+- `author.identifier` : pseudonyme du médecin s'il a été fourni ; jamais de nom. Le patient
+  n'est pas désigné (`subject` absent) : reliez la réponse à votre dossier patient.
+- `questionnaire` = `…/fhir/Questionnaire/{form_id}|{version}`.
+
 ### Widget intégrable `<djeli-session>` (une ligne)
 
 ```html

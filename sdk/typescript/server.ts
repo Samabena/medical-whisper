@@ -81,8 +81,15 @@ export class VoiceToForm {
   }
 
   /** Récupère le formulaire final (404 tant que la session n'est pas terminée). */
-  getResult(sessionId: string): Promise<{ statut: string; formulaire: Record<string, unknown> }> {
-    return this.request("GET", `/v1/integration/sessions/${sessionId}/result`);
+  /** `format: "fhir"` : QuestionnaireResponse FHIR R4 au lieu du JSON Djeli. */
+  getResult(sessionId: string, format: "json" | "fhir" = "json"): Promise<Record<string, unknown>> {
+    const q = format === "fhir" ? "?format=fhir" : "";
+    return this.request("GET", `/v1/integration/sessions/${sessionId}/result${q}`);
+  }
+
+  /** Définition du formulaire en Questionnaire FHIR R4. */
+  getQuestionnaire(formId: string): Promise<Record<string, unknown>> {
+    return this.request("GET", `/v1/integration/forms/${formId}?format=fhir`);
   }
 }
 

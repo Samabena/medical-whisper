@@ -11,9 +11,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.application.export.fhir import FHIR_MEDIA_TYPE, questionnaire, questionnaire_response
 from app.application.forms.schema import form_schema
 from app.application.integration.forms import GetPublishedForm, ListPublishedForms
 from app.application.integration.get_result import GetSessionResult
@@ -22,6 +24,7 @@ from app.application.ports.repositories import FormRepo, SessionRepo, UsageRepo
 from app.application.ports.result_store import SessionResultStore
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, ApiKey, UsageRecord
+from app.domain.errors import NotFoundError
 from app.domain.value_objects import SessionMode
 from app.infrastructure.config import Settings
 from app.interface import deps
@@ -66,13 +69,31 @@ async def lister_formulaires(
     return [{"form_id": f.form_id, "titre": f.titre} for f in items]
 
 
+def _veut_fhir(request: Request, format: str | None) -> bool:
+    """API-24.5 : FHIR si `?format=fhir` ou `Accept: application/fhir+json` ; JSON Djeli sinon."""
+    if format is not None:
+        return format.lower() == "fhir"
+    return FHIR_MEDIA_TYPE in request.headers.get("accept", "")
+
+
+def _base_url(request: Request) -> str:
+    return f"{request.url.scheme}://{request.url.netloc}"
+
+
+FORMAT_QUERY = Query(None, pattern="^(json|fhir)$", description="json (défaut) ou fhir (R4).")
+
+
 @router.get("/forms/{form_id}")
 async def schema_formulaire(
     form_id: str,
+    request: Request,
+    format: str | None = FORMAT_QUERY,
     account: Account = Depends(deps.current_account),
     forms: FormRepo = Depends(deps.form_repo),
-) -> dict:
+):
     form = await GetPublishedForm(forms).execute(account.id, form_id)
+    if _veut_fhir(request, format):
+        return JSONResponse(questionnaire(form, _base_url(request)), media_type=FHIR_MEDIA_TYPE)
     return form_schema(form)
 
 
@@ -116,9 +137,21 @@ async def creer_session(
 @router.get("/sessions/{session_id}/result")
 async def recuperer_resultat(
     session_id: str,
+    request: Request,
+    format: str | None = FORMAT_QUERY,
     account: Account = Depends(deps.current_account),
     sessions: SessionRepo = Depends(deps.session_repo),
     results: SessionResultStore = Depends(deps.result_store),
-) -> dict:
+    forms: FormRepo = Depends(deps.form_repo),
+):
     uc = GetSessionResult(sessions, results)
-    return await uc.execute(account, session_id)
+    result = await uc.execute(account, session_id)
+    if not _veut_fhir(request, format):
+        return result
+    # API-24.5 : QuestionnaireResponse du dossier (le formulaire donne types et libellés).
+    session = await sessions.get(session_id)
+    form = await forms.get(account.id, session.form_id)
+    if form is None:
+        raise NotFoundError(f"Formulaire {session.form_id!r} introuvable : export FHIR impossible.")
+    corps = questionnaire_response(form, session, result, _base_url(request))
+    return JSONResponse(corps, media_type=FHIR_MEDIA_TYPE)
