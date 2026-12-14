@@ -30,7 +30,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         path = request.url.path
-        est_doc = path.startswith("/docs") or path.startswith("/redoc")
+        est_doc = path.startswith(("/docs", "/redoc", "/v1/docs"))
         response.headers["Content-Security-Policy"] = _CSP_DOCS if est_doc else _CSP_STRICTE
         return response
 

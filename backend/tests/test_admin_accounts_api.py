@@ -13,17 +13,19 @@ from app.domain.errors import UnauthorizedError
 from app.infrastructure.security.hashing import Sha256KeyHasher
 from app.interface import deps
 from app.interface.main import create_app
-from tests.fakes import InMemoryAccountRepo, InMemoryApiKeyRepo
+from tests.fakes import InMemoryAccountRepo, InMemoryApiKeyRepo, InMemoryAuditRepo
 
 
 def _client() -> tuple[TestClient, SimpleNamespace]:
     accounts, keys, hasher = InMemoryAccountRepo(), InMemoryApiKeyRepo(), Sha256KeyHasher()
+    audit = InMemoryAuditRepo()
     app = create_app()
     app.dependency_overrides[deps.account_repo] = lambda: accounts
     app.dependency_overrides[deps.apikey_repo] = lambda: keys
     app.dependency_overrides[deps.key_hasher] = lambda: hasher
     app.dependency_overrides[deps.require_admin] = lambda: "admin@local"
-    return TestClient(app), SimpleNamespace(accounts=accounts, keys=keys, hasher=hasher)
+    app.dependency_overrides[deps.audit_repo] = lambda: audit
+    return TestClient(app), SimpleNamespace(accounts=accounts, keys=keys, hasher=hasher, audit=audit)
 
 
 def test_crud_compte_langue_et_persona():
@@ -95,3 +97,25 @@ def test_revocation_scopee_au_compte():
 def test_routes_admin_protegees():
     client = TestClient(create_app())  # aucune override → require_admin actif
     assert client.get("/admin/api/accounts").status_code == 401
+
+
+def test_quotas_et_journal_admin():
+    """API-24.2 : quotas réglés par l'opérateur (null = illimité), actions tracées."""
+    client, ns = _client()
+    aid = client.post("/admin/api/accounts", json={"nom": "Q", "email_contact": "q@ex.com"}).json()["id"]
+    r = client.patch(f"/admin/api/accounts/{aid}", json={"quota_sessions_jour": 100, "max_sessions_simultanees": 5})
+    assert r.json()["quota_sessions_jour"] == 100 and r.json()["max_sessions_simultanees"] == 5
+    # Absent = inchangé ; null explicite = illimité.
+    r = client.patch(f"/admin/api/accounts/{aid}", json={"nom": "Q2"})
+    assert r.json()["quota_sessions_jour"] == 100
+    r = client.patch(f"/admin/api/accounts/{aid}", json={"quota_sessions_jour": None})
+    assert r.json()["quota_sessions_jour"] is None and r.json()["max_sessions_simultanees"] == 5
+    assert client.patch(f"/admin/api/accounts/{aid}", json={"max_sessions_simultanees": -1}).status_code == 422
+
+    kid = client.post(f"/admin/api/accounts/{aid}/keys", json={}).json()["id"]
+    client.delete(f"/admin/api/accounts/{aid}/keys/{kid}")
+    events = client.get(f"/admin/api/accounts/{aid}/audit").json()["events"]
+    actions = [e["action"] for e in events]
+    assert actions[:2] == ["api_key.revoked", "api_key.created"]
+    assert all(e["acteur"] == "admin" for e in events)
+    assert "whsec" not in str(events) and "vtf_" not in str(events)  # jamais de secret

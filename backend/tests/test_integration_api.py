@@ -16,6 +16,7 @@ from app.interface.main import create_app
 from tests.fakes import (
     InMemoryAccountRepo,
     InMemoryApiKeyRepo,
+    InMemoryAuditRepo,
     InMemoryFormRepo,
     InMemorySessionRepo,
     InMemoryUsageRepo,
@@ -26,6 +27,7 @@ def _seed() -> SimpleNamespace:
     accounts, keys = InMemoryAccountRepo(), InMemoryApiKeyRepo()
     forms, sessions = InMemoryFormRepo(), InMemorySessionRepo()
     results, usage = InMemorySessionResultStore(), InMemoryUsageRepo()
+    audit = InMemoryAuditRepo()
 
     async def go():
         account = await accounts.add(
@@ -48,7 +50,7 @@ def _seed() -> SimpleNamespace:
     account, cle_claire = asyncio.run(go())
     return SimpleNamespace(
         accounts=accounts, keys=keys, forms=forms, sessions=sessions,
-        results=results, usage=usage, account=account, cle=cle_claire,
+        results=results, usage=usage, audit=audit, account=account, cle=cle_claire,
     )
 
 
@@ -60,6 +62,7 @@ def _client(s: SimpleNamespace) -> TestClient:
     app.dependency_overrides[deps.session_repo] = lambda: s.sessions
     app.dependency_overrides[deps.result_store] = lambda: s.results
     app.dependency_overrides[deps.usage_repo] = lambda: s.usage
+    app.dependency_overrides[deps.audit_repo] = lambda: s.audit
     return TestClient(app)
 
 
@@ -76,6 +79,46 @@ def test_mode_de_session_choisi_a_la_creation():
     assert session.mode.value == "ambiant"
     faux = client.post("/v1/integration/sessions", json={"form_id": "consult", "mode": "bavard"}, headers=auth)
     assert faux.status_code == 422
+
+
+def test_voix_choisie_a_la_creation():
+    """API-24.1 : voix par défaut du catalogue ; voix connue enregistrée ; inconnue refusée."""
+    s = _seed()
+    client = _client(s)
+    auth = {"X-API-Key": s.cle}
+    defaut = client.post("/v1/integration/sessions", json={"form_id": "consult"}, headers=auth).json()
+    assert defaut["voice"] == "awa"
+    session = asyncio.run(s.sessions.get(defaut["session_id"]))
+    assert session.voice == "awa"
+    faux = client.post("/v1/integration/sessions", json={"form_id": "consult", "voice": "robot"}, headers=auth)
+    assert faux.status_code == 422 and "/v1/voices" in faux.text
+
+
+def test_decouverte_voix_et_modes():
+    s = _seed()
+    client = _client(s)
+    auth = {"X-API-Key": s.cle}
+    assert client.get("/v1/voices").status_code == 401
+    voix = client.get("/v1/voices", headers=auth).json()
+    assert voix["default"] == "awa"
+    awa = voix["voices"][0]
+    assert awa["id"] == "awa" and awa["statut"] == "provisoire"
+    assert "tts" not in awa  # le moteur de synthèse reste interne
+    modes = client.get("/v1/modes", headers=auth).json()
+    assert {m["id"] for m in modes["modes"]} == {"guide", "ambiant", "dictee"}
+
+
+def test_openapi_publique_sans_admin():
+    """La spécification publiée ne montre que l'intégration et la découverte."""
+    client = _client(_seed())
+    spec = client.get("/v1/openapi.json").json()
+    chemins = set(spec["paths"])
+    assert "/v1/integration/sessions" in chemins and "/v1/voices" in chemins
+    assert not any(p.startswith(("/admin", "/metrics", "/health")) for p in chemins)
+    assert spec["info"]["version"] == "1.0.0"
+    docs = client.get("/v1/docs")
+    assert docs.status_code == 200 and "/v1/openapi.json" in docs.text
+    assert "cdn.jsdelivr.net" in docs.headers["content-security-policy"]
 
 
 def test_session_requiert_cle_api():

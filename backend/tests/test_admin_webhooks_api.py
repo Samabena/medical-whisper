@@ -15,7 +15,12 @@ from app.infrastructure.webhooks.queue import InMemoryWebhookQueue
 from app.interface import deps
 from app.interface.api.admin_webhooks import webhook_admin
 from app.interface.main import create_app
-from tests.fakes import InMemoryAccountRepo, InMemoryWebhookDeliveryRepo, InMemoryWebhookEndpointRepo
+from tests.fakes import (
+    InMemoryAccountRepo,
+    InMemoryAuditRepo,
+    InMemoryWebhookDeliveryRepo,
+    InMemoryWebhookEndpointRepo,
+)
 
 
 def _client():
@@ -29,6 +34,8 @@ def _client():
     app = create_app()
     app.dependency_overrides[deps.require_admin] = lambda: "admin@local"
     app.dependency_overrides[webhook_admin] = lambda: uc
+    audit = InMemoryAuditRepo()
+    app.dependency_overrides[deps.audit_repo] = lambda: audit
     return TestClient(app), compte.id, endpoints, cipher, queue
 
 
@@ -41,12 +48,12 @@ def test_creation_secret_affiche_une_seule_fois_et_chiffre():
     secret = r.json()["secret_en_clair"]
     assert secret.startswith("whsec_") and r.json()["mode"] == "leger"
     stocke = asyncio.run(endpoints.get_for_account(aid))
-    assert stocke.secret_chiffre != secret and cipher.decrypt(stocke.secret_chiffre) == secret
+    assert stocke.secret_chiffre != secret and cipher.decrypt(stocke.secret_chiffre, aid) == secret
     # Ensuite le secret n'est plus jamais renvoyé, même en modifiant le webhook.
     assert client.get(base).json()["secret_en_clair"] is None
     maj = client.put(base, json={"url": "https://plateforme.ci/v2", "events": ["session.completed"]})
     assert maj.json()["secret_en_clair"] is None and maj.json()["url"].endswith("/v2")
-    assert cipher.decrypt(asyncio.run(endpoints.get_for_account(aid)).secret_chiffre) == secret
+    assert cipher.decrypt(asyncio.run(endpoints.get_for_account(aid)).secret_chiffre, aid) == secret
 
 
 def test_validations():
@@ -66,7 +73,7 @@ def test_rotation_puis_retrait_de_l_ancien_secret():
     s2 = r.json()["secret_en_clair"]
     assert s2 != s1 and r.json()["rotation_en_cours"] is True
     e = asyncio.run(endpoints.get_for_account(aid))
-    assert cipher.decrypt(e.secret_precedent_chiffre) == s1
+    assert cipher.decrypt(e.secret_precedent_chiffre, aid) == s1
     fin = client.delete(f"{base}/secret/previous")
     assert fin.json()["rotation_en_cours"] is False
 

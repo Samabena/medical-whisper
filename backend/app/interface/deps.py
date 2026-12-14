@@ -15,7 +15,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.admin.auth import AdminAuthenticator
-from app.application.integration.authenticate import authenticate_api_key
+from app.application.integration.authenticate import authenticate_key
 from app.application.ports.admin_tokens import AdminTokenService
 from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
@@ -44,7 +44,7 @@ from app.application.ports.webhooks import (
 )
 from app.application.ports.speech_agent import SpeechAgentPort
 from app.application.ports.token_service import EphemeralTokenPort
-from app.domain.entities import Account
+from app.domain.entities import Account, ApiKey
 from app.infrastructure.config import Settings, get_settings
 from app.infrastructure.db.engine import get_sessionmaker
 from app.infrastructure.db.repositories import (
@@ -54,6 +54,7 @@ from app.infrastructure.db.repositories import (
     SqlPractitionerTermRepo,
     SqlSessionRepo,
     SqlUsageRepo,
+    SqlAuditRepo,
     SqlWebhookDeliveryRepo,
     SqlWebhookEndpointRepo,
 )
@@ -87,6 +88,15 @@ def speech_agent() -> SpeechAgentPort:
 @lru_cache
 def token_service() -> EphemeralTokenPort:
     return JwtTokenService(get_settings().jwt_secret)
+
+
+@lru_cache
+def voice_catalog():
+    """Catalogue des voix publiques (API-24.1), lu dans la configuration."""
+    from app.application.voices import VoiceCatalog
+
+    s = get_settings()
+    return VoiceCatalog(s.voices, s.default_voice)
 
 
 @lru_cache
@@ -235,6 +245,11 @@ def usage_repo(session: AsyncSession = Depends(db_session)) -> UsageRepo:
     return SqlUsageRepo(session)
 
 
+def audit_repo(session: AsyncSession = Depends(db_session)):
+    """Journal d'audit par plateforme (API-24.2)."""
+    return SqlAuditRepo(session)
+
+
 def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> WebhookEndpointRepo:
     return SqlWebhookEndpointRepo(session)
 
@@ -270,10 +285,19 @@ def session_events(
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-async def current_account(
+async def current_client(
     cle: str | None = Depends(_api_key_header),
     accounts: AccountRepo = Depends(account_repo),
     keys: ApiKeyRepo = Depends(apikey_repo),
     hasher: KeyHasher = Depends(key_hasher),
-) -> Account:
-    return await authenticate_api_key(cle, accounts, keys, hasher)
+) -> tuple[Account, ApiKey]:
+    """Compte ET clé utilisée (sandbox ou production, API-24.3) ; résolu une fois par requête."""
+    return await authenticate_key(cle, accounts, keys, hasher)
+
+
+async def current_account(client: tuple[Account, ApiKey] = Depends(current_client)) -> Account:
+    return client[0]
+
+
+async def current_api_key(client: tuple[Account, ApiKey] = Depends(current_client)) -> ApiKey:
+    return client[1]

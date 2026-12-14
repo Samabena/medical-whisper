@@ -11,6 +11,7 @@ import { LiveConsolePage } from "./pages/LiveConsolePage";
 import { DocsPage } from "./pages/DocsPage";
 import { DemoPage } from "./pages/DemoPage";
 import { MobilePage } from "./pages/MobilePage";
+import { DeveloperPortalPage } from "./pages/DeveloperPortalPage";
 
 function Protected({ children }: { children: ReactNode }) {
   const { authenticated } = useAuth();
@@ -24,6 +25,7 @@ export function App() {
       {/* Démo publique : elle n'utilise que l'API d'intégration (clé API de la plateforme). */}
       <Route path="/demo" element={<DemoPage />} />
       <Route path="/m" element={<MobilePage />} />
+      <Route path="/dev" element={<DeveloperPortalPage />} />
       <Route
         path="/"
         element={

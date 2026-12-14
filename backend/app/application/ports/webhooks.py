@@ -47,7 +47,8 @@ class SessionEventsPort(Protocol):
     """
 
     async def form_updated(
-        self, session_id: str, account_id: int, form_id: str, changes: dict, seq: int
+        self, session_id: str, account_id: int, form_id: str, changes: dict, seq: int,
+        sandbox: bool = False,
     ) -> None:
         """Champs modifiés pendant la dictée : `{champ: {valeur, confiance}}`, `seq` croissant."""
         ...
@@ -60,6 +61,7 @@ class SessionEventsPort(Protocol):
         statut: str,
         form: dict,
         corrections: list[dict],
+        sandbox: bool = False,  # API-24.3 : "sandbox": true dans le corps
     ) -> None:
         """Fin de session : « termine » → session.completed, sinon session.incomplete."""
         ...

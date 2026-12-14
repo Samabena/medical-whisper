@@ -74,7 +74,7 @@ class WebhookAdmin:
             secret = generate_secret()
             nouveau = WebhookEndpoint(
                 account_id=account_id, url=url, events=list(events), mode=mode, actif=actif,
-                secret_chiffre=self._cipher.encrypt(secret),
+                secret_chiffre=self._cipher.encrypt(secret, account_id),
             )
             return WebhookWithSecret(await self._endpoints.save(nouveau), secret)
         maj = WebhookEndpoint(  # reconstruit pour revalider les invariants (HTTPS, mode…)
@@ -90,7 +90,7 @@ class WebhookAdmin:
         e = await self._webhook(account_id)
         secret = generate_secret()
         maj = replace(e, secret_precedent_chiffre=e.secret_chiffre,
-                      secret_chiffre=self._cipher.encrypt(secret))
+                      secret_chiffre=self._cipher.encrypt(secret, account_id))
         return WebhookWithSecret(await self._endpoints.save(maj), secret)
 
     async def retire_previous_secret(self, account_id: int) -> WebhookEndpoint:

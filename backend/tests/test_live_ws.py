@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.fakes import InMemoryAuditRepo  # API-24.6 : trace de fin de session
+
 import asyncio
 import json
 from types import SimpleNamespace
@@ -68,6 +70,7 @@ def _setup() -> SimpleNamespace:
     app.dependency_overrides[deps.account_repo] = lambda: accounts
     app.dependency_overrides[deps.form_repo] = lambda: forms
     app.dependency_overrides[deps.session_repo] = lambda: sessions
+    app.dependency_overrides[deps.audit_repo] = lambda: InMemoryAuditRepo()
     app.dependency_overrides[deps.result_store] = lambda: results
     app.dependency_overrides[deps.replay_guard] = lambda: replay
     app.dependency_overrides[deps.token_service] = lambda: tokens
@@ -106,6 +109,26 @@ def test_dialogue_live_remplit_le_formulaire():
     assert final is not None
     assert final["form"]["nom"]["valeur"] == "Martin"
     assert asyncio.run(s.results.get(s.session.id))["formulaire"]["nom"]["valeur"] == "Martin"
+
+
+def test_consommation_enregistree_a_la_fin():
+    """API-24.6 : ouverture, fin, secondes d'audio reçues et trace d'audit, sans l'audio."""
+    s = _setup()
+    audit = InMemoryAuditRepo()
+    s.app.dependency_overrides[deps.audit_repo] = lambda: audit
+    client = TestClient(s.app)
+    with client.websocket_connect(f"/v1/live/{s.session.id}?token={s.token}") as ws:
+        ws.send_bytes(b"\x00\x00" * 16000)  # 1 s de PCM16 à 16 kHz
+        ws.send_text(json.dumps({"type": "end_turn"}))
+        ws.send_text(json.dumps({"type": "end_turn"}))
+        assert _recevoir_jusqu_au_final(ws) is not None
+
+    session = s.session
+    assert session.ouverte_a is not None and session.terminee_a >= session.ouverte_a
+    assert session.audio_secondes == 1.0
+    fin = asyncio.run(audit.list_for_account(session.account_id))[0]
+    assert fin.action == "session.ended" and fin.acteur == "systeme"
+    assert fin.details["statut"] == "completed" and fin.details["audio_s"] == 1.0
 
 
 def test_chaque_reponse_publie_son_budget_de_latence():

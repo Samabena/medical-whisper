@@ -96,6 +96,107 @@ Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` o
 
 Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
 
+### API publique v1 : voix, modes, contrat
+
+- `GET /v1/voices` (`list_voices()` / `listVoices()`) : voix proposées. Passez l'`id` à la
+  création : `create_session(form_id, voice="awa")`. Absent = voix par défaut ; inconnu = 422.
+  L'identifiant est stable : quand une voix passe de `provisoire` à `disponible` (voix
+  ivoirienne enregistrée), votre code ne change pas.
+- `GET /v1/modes` (`list_modes()` / `listModes()`) : les trois modes ci-dessus.
+- `GET /v1/openapi.json` : spécification OpenAPI des seules routes publiques (version
+  `1.0.0`), à importer dans votre générateur de client ; `GET /v1/docs` : version interactive.
+  Le protocole WebSocket est décrit dans ce document.
+
+### Sortie FHIR R4 (QuestionnaireResponse)
+
+Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à chaque appel :
+`GET /v1/integration/sessions/{id}/result?format=fhir` (ou en-tête
+`Accept: application/fhir+json`) ; SDK : `get_result(id, format="fhir")` /
+`getResult(id, "fhir")`. La définition du formulaire est disponible en `Questionnaire` :
+`GET /v1/integration/forms/{form_id}?format=fhir` (`get_questionnaire()` / `getQuestionnaire()`).
+
+| Champ Djeli | Item FHIR | Réponse |
+|---|---|---|
+| `string` / `text` | `string` / `text` | `valueString` |
+| `date` | `date` | `valueDate` (« 03/05/1982 » → `1982-05-03`) |
+| `int` / `number` | `integer` / `decimal` | `valueInteger` / `valueDecimal` (« 38,5 » → 38.5) |
+| `enum` | `choice` (answerOption en Coding) | `valueCoding` |
+| `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
+
+- `status` : `completed` si le médecin a validé à la voix, `in-progress` sinon.
+- Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
+  `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`). Une valeur qui ne se
+  convertit pas au type attendu est gardée en `valueString`, marquée
+  `…/StructureDefinition/valeur-non-convertie`.
+- `author.identifier` : pseudonyme du médecin s'il a été fourni ; jamais de nom. Le patient
+  n'est pas désigné (`subject` absent) : reliez la réponse à votre dossier patient.
+- `questionnaire` = `…/fhir/Questionnaire/{form_id}|{version}`.
+
+### Widget intégrable `<djeli-session>` (une ligne)
+
+```html
+<script type="module" src="https://VOTRE-DJELI/widget/djeli-session.js"></script><djeli-session session-url="/api/djeli-session" mode="guide" voice="awa"></djeli-session>
+```
+
+- `session-url` : un endpoint de **votre** backend. Il reçoit `{"mode", "voice"}` en POST
+  (cookies de votre site inclus), crée la session avec votre clé API
+  (`POST /v1/integration/sessions`) et renvoie la réponse telle quelle. La clé API ne
+  touche jamais le navigateur.
+- Variante : attributs `ws-url` et `token` si votre page a déjà le jeton éphémère.
+- Le médecin clique sur **Démarrer** (le navigateur exige un geste pour ouvrir le micro).
+  Le widget affiche l'état de l'agent, sa dernière phrase, les champs notés, le
+  récapitulatif, et propose **Mode discret** et **Terminer**.
+- Événements (remontent jusqu'à `document`) : `djeli-ready {session_id}`,
+  `djeli-form-state {form}`, `djeli-awaiting-confirmation {recap}`,
+  `djeli-final {statut, form}`, `djeli-error {message}`, `djeli-end`.
+  Méthodes : `start()`, `stop()`.
+- Ajoutez l'origine de votre site à la liste des origines autorisées de votre compte
+  (le WebSocket est refusé sinon). Le micro exige HTTPS.
+- Pour un script classique (sans module) : `/widget/djeli-session.iife.js`.
+
+```js
+document.querySelector("djeli-session")
+  .addEventListener("djeli-final", (e) => enregistrerDossier(e.detail.form));
+```
+
+### Portail développeurs et clés de test (sandbox)
+
+Le portail `/dev` (connexion avec votre clé API) propose le parcours « première session en
+30 minutes », vos clés, vos sessions récentes, vos webhooks et le journal d'audit. Tout ce
+qu'il fait passe par l'API, utilisable aussi depuis votre code :
+
+| Route | Rôle |
+|---|---|
+| `GET /v1/portal/overview` | compte, quotas, consommation du jour, type de la clé utilisée |
+| `GET/POST /v1/portal/keys`, `DELETE /v1/portal/keys/{id}` | lister ; créer une clé **de test** (affichée une fois) ; révoquer une clé de test |
+| `GET /v1/sessions` | sessions récentes (métadonnées : statut, mode, voix, sandbox, secondes d'audio…) |
+| `GET /v1/usage?days=30` | consommation par jour UTC : sessions (production, test), dossiers validés, minutes d'audio du médecin, minutes de connexion ; `usage()` dans les SDK. Suivi seulement, aucune facturation |
+| `GET /v1/webhook`, `GET /v1/webhook/deliveries` | configuration (sans secret) et journal des livraisons |
+| `POST /v1/webhook/test` | envoie un `webhook.test` |
+| `POST /v1/webhook/deliveries/{event_id}/replay` | rejoue une livraison |
+
+- **Clés de test** : préfixe `sbx_`. Elles ouvrent de vraies sessions, marquées
+  `"sandbox": true` dans la réponse de création et dans les webhooks, qui ne consomment pas
+  vos quotas de production (plafond journalier séparé). Les clés de production restent
+  créées et révoquées par l'équipe Djeli ; une clé ne peut pas se révoquer elle-même.
+- **Rejeu** : le corps d'origine n'est jamais conservé (il peut contenir des données
+  cliniques). Le rejeu émet un nouvel événement du même type au format léger (identifiants,
+  statut, `replay_of`) ; relisez ensuite le dossier avec l'endpoint de résultat. Les
+  `form.updated` ne se rejouent pas.
+
+### Quotas, chiffrement et journal d'audit (isolation par plateforme)
+
+- **Quotas** : votre compte peut avoir un nombre de sessions par jour (remise à zéro à
+  minuit UTC) et un nombre de sessions ouvertes en même temps. Au-delà, la création de
+  session répond **429** avec un message explicite. Une session compte comme ouverte de sa
+  création à sa clôture (ou à l'expiration de son jeton si le WebSocket n'est jamais ouvert).
+- **Chiffrement par client** : le secret de votre webhook est chiffré avec une clé propre à
+  votre compte, dérivée de la clé maîtresse du service.
+- **Journal d'audit** : `GET /v1/audit?limit=50&before=<id>` (`audit_log()` / `auditLog()`)
+  liste qui a fait quoi sur votre compte : sessions créées ou refusées (acteur `api`), clés,
+  webhook et quotas modifiés par l'équipe Djeli (acteur `admin`). Métadonnées seulement :
+  jamais de valeur de formulaire, de transcript, d'audio ni de secret.
+
 ### Mode discret (messages `discreet`)
 
 Quand le médecin s'adresse au patient, envoyez `{ "type": "discreet", "on": true }`. L'agent

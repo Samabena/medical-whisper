@@ -15,6 +15,7 @@ from app.domain.entities import ApiKey
 from app.domain.errors import NotFoundError
 
 _PREFIX_LEN = 8
+SANDBOX_PREFIX = "sbx_"
 
 
 @dataclass(frozen=True)
@@ -29,15 +30,19 @@ class CreateApiKey:
         self._keys = keys
         self._hasher = hasher
 
-    async def execute(self, account_id: int, label: str = "Clé principale") -> NouvelleCle:
+    async def execute(
+        self, account_id: int, label: str = "Clé principale", sandbox: bool = False
+    ) -> NouvelleCle:
         if await self._accounts.get(account_id) is None:
             raise NotFoundError(f"Compte {account_id} introuvable.")
-        cle_claire = secrets.token_urlsafe(32)
+        # API-24.3 : une clé de test se reconnaît à son préfixe « sbx_ ».
+        cle_claire = (SANDBOX_PREFIX if sandbox else "") + secrets.token_urlsafe(32)
         key = ApiKey(
             account_id=account_id,
             key_prefix=cle_claire[:_PREFIX_LEN],
             key_hash=self._hasher.hash(cle_claire),
             label=label,
+            sandbox=sandbox,
         )
         stored = await self._keys.add(key)
         return NouvelleCle(cle_claire=cle_claire, key=stored)

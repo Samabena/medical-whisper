@@ -94,3 +94,34 @@ async def test_usage_compte_par_endpoint(db_session):
 
     counts = await usage.count_by_endpoint(compte.id)
     assert counts == {"session_create": 2, "session_reply": 1}
+
+
+async def test_quotas_et_audit_sql(db_session):
+    """API-24.2 : comptage des sessions (jour, ouvertes) et journal d'audit paginé, en SQL."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.domain.entities import AuditEvent, LiveSession
+    from app.domain.value_objects import SessionStatus
+    from app.infrastructure.db.repositories import SqlAuditRepo, SqlSessionRepo
+
+    compte = await SqlAccountRepo(db_session).add(
+        Account(nom="Q", email_contact="q@ex.com", quota_sessions_jour=3, max_sessions_simultanees=2)
+    )
+    assert compte.quota_sessions_jour == 3 and compte.max_sessions_simultanees == 2
+    sessions = SqlSessionRepo(db_session)
+    now = datetime.now(tz=timezone.utc)
+    await sessions.add(LiveSession(account_id=compte.id, form_id="f", expires_at=now + timedelta(minutes=5)))
+    await sessions.add(LiveSession(account_id=compte.id, form_id="f", expires_at=now - timedelta(minutes=5)))
+    await sessions.add(LiveSession(account_id=compte.id, form_id="f", statut=SessionStatus.ACTIVE))
+    await sessions.add(LiveSession(account_id=compte.id, form_id="f", statut=SessionStatus.ACTIVE,
+                                   cree_a=now - timedelta(hours=5)))
+    await sessions.add(LiveSession(account_id=compte.id, form_id="f", statut=SessionStatus.COMPLETED))
+    assert await sessions.count_open(compte.id, now, 4 * 3600) == 2
+    assert await sessions.count_created_since(compte.id, now - timedelta(hours=1)) == 4
+
+    audit = SqlAuditRepo(db_session)
+    for i in range(3):
+        await audit.add(AuditEvent(account_id=compte.id, action=f"a{i}", acteur="api", details={"i": i}))
+    page = await audit.list_for_account(compte.id, limit=2)
+    assert [e.action for e in page] == ["a2", "a1"] and page[0].details == {"i": 2}
+    assert [e.action for e in await audit.list_for_account(compte.id, before_id=page[-1].id)] == ["a0"]

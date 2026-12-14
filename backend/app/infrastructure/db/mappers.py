@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.domain.entities import (
     Account,
+    AuditEvent,
     ApiKey,
     FormDefinition,
     FormField,
@@ -47,6 +48,8 @@ def account_to_domain(o: AccountORM) -> Account:
         actif=o.actif,
         allowed_origins=list(o.allowed_origins or []),
         date_creation=o.date_creation,
+        quota_sessions_jour=o.quota_sessions_jour,
+        max_sessions_simultanees=o.max_sessions_simultanees,
     )
 
 
@@ -59,6 +62,8 @@ def apply_account(o: AccountORM, e: Account) -> AccountORM:
     o.actif = e.actif
     o.allowed_origins = list(e.allowed_origins)
     o.date_creation = e.date_creation
+    o.quota_sessions_jour = e.quota_sessions_jour
+    o.max_sessions_simultanees = e.max_sessions_simultanees
     return o
 
 
@@ -71,6 +76,7 @@ def apikey_to_domain(o: ApiKeyORM) -> ApiKey:
         key_hash=o.key_hash,
         actif=o.actif,
         cree_a=o.cree_a,
+        sandbox=bool(o.sandbox),
     )
 
 
@@ -132,12 +138,24 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         nb_epellations=o.nb_epellations or 0,
         nb_corrections=o.nb_corrections or 0,
         mode=SessionMode(o.mode or SessionMode.GUIDE.value),
+        voice=o.voice,
+        sandbox=bool(o.sandbox),
+        ouverte_a=o.ouverte_a,
+        terminee_a=o.terminee_a,
+        audio_secondes=float(o.audio_secondes or 0.0),
     )
 
 
 def usage_to_domain(o: UsageRecordORM) -> UsageRecord:
     return UsageRecord(
         id=o.id, account_id=o.account_id, endpoint=o.endpoint, horodatage=o.horodatage
+    )
+
+
+def audit_to_domain(o) -> AuditEvent:
+    return AuditEvent(
+        id=o.id, account_id=o.account_id, action=o.action, acteur=o.acteur, cible=o.cible,
+        details=dict(o.details or {}), horodatage=o.horodatage,
     )
 
 

@@ -12,12 +12,14 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -37,6 +39,9 @@ class AccountORM(Base):
     voice_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     allowed_origins: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # API-24.2 : quotas de la plateforme (NULL = illimité).
+    quota_sessions_jour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_sessions_simultanees: Mapped[int | None] = mapped_column(Integer, nullable=True)
     date_creation: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     cles: Mapped[list["ApiKeyORM"]] = relationship(
@@ -53,6 +58,7 @@ class ApiKeyORM(Base):
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     actif: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
     cree_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     compte: Mapped["AccountORM"] = relationship(back_populates="cles")
@@ -87,6 +93,14 @@ class LiveSessionORM(Base):
     nb_corrections: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # PROD-23.1 : mode de l'agent (guide, ambiant, dictee).
     mode: Mapped[str] = mapped_column(String(16), nullable=False, default="guide", server_default="guide")
+    # API-24.1 : voix choisie par la plateforme (catalogue public).
+    voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # API-24.3 : session ouverte avec une clé de test.
+    sandbox: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
+    # API-24.6 : consommation (métadonnées).
+    ouverte_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    terminee_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    audio_secondes: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
 
 
 class UsageRecordORM(Base):
@@ -95,6 +109,20 @@ class UsageRecordORM(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
     endpoint: Mapped[str] = mapped_column(String(100), nullable=False)
+    horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AuditEventORM(Base):
+    """Journal d'audit d'une plateforme (API-24.2) : métadonnées seulement."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    acteur: Mapped[str] = mapped_column(String(32), nullable=False)
+    cible: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

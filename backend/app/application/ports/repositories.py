@@ -6,10 +6,12 @@ Les cas d'usage dépendent de ces interfaces, jamais de SQLAlchemy. Un fake in-m
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
 from app.domain.entities import (
     Account,
+    AuditEvent,
     ApiKey,
     FormDefinition,
     LiveSession,
@@ -46,9 +48,30 @@ class SessionRepo(Protocol):
     async def add(self, session: LiveSession) -> LiveSession: ...
     async def get(self, session_id: str) -> LiveSession | None: ...
     async def update(self, session: LiveSession) -> LiveSession: ...
+    # API-24.2 : quotas. Sessions créées depuis `since` ; sessions ouvertes à `now` (jeton
+    # encore valable, ou WebSocket ouvert depuis moins de `active_window_s`).
+    # `sandbox` : None = toutes, True/False = sessions de test ou de production seulement.
+    async def count_created_since(
+        self, account_id: int, since: datetime, sandbox: bool | None = None
+    ) -> int: ...
+    async def count_open(
+        self, account_id: int, now: datetime, active_window_s: int, sandbox: bool | None = None
+    ) -> int: ...
+    async def list_recent(self, account_id: int, limit: int = 50) -> list[LiveSession]: ...
+    # API-24.6 : sessions créées depuis `since` (rapport de consommation).
+    async def list_since(self, account_id: int, since: datetime) -> list[LiveSession]: ...
     async def practitioner_stats(self, account_id: int) -> list[dict]:
         """Par médecin : sessions, épellations, corrections (INNO-19.2, métadonnées)."""
         ...
+
+
+class AuditRepo(Protocol):
+    """Journal d'audit par plateforme (API-24.2), du plus récent au plus ancien."""
+
+    async def add(self, event: AuditEvent) -> AuditEvent: ...
+    async def list_for_account(
+        self, account_id: int, limit: int = 50, before_id: int | None = None
+    ) -> list[AuditEvent]: ...
 
 
 class UsageRepo(Protocol):

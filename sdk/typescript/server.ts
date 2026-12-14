@@ -1,8 +1,31 @@
 // SDK serveur (Node) pour Voice-to-Form Live (INT-5.3).
 // À utiliser depuis VOTRE backend : la clé API ne doit jamais atteindre le navigateur.
 
+export type SessionMode = "guide" | "ambiant" | "dictee";
+
+export interface Voice {
+  id: string;
+  label: string;
+  langue: string;
+  genre: string;
+  description: string;
+  /** « provisoire » tant que la voix définitive n'est pas en service. */
+  statut: "disponible" | "provisoire";
+}
+
+export interface AuditEvent {
+  id: number;
+  at: string;
+  action: string; // session.created, session.refused, api_key.created, webhook.configured…
+  acteur: "api" | "admin" | "systeme";
+  cible: string;
+  details: Record<string, unknown>;
+}
+
 export interface SessionInfo {
   session_id: string;
+  mode: SessionMode;
+  voice: string;
   ws_url: string;
   token: string;
   language: "en" | "fr";
@@ -35,13 +58,43 @@ export class VoiceToForm {
   /** Crée une session live et renvoie le jeton à transmettre au frontend. */
   /** `mode` : "guide" (défaut, conversation), "ambiant" (écoute silencieuse jusqu'au récap)
    * ou "dictee" (le médecin dicte, questions ciblées seulement). */
-  createSession(formId: string, mode: "guide" | "ambiant" | "dictee" = "guide"): Promise<SessionInfo> {
-    return this.request<SessionInfo>("POST", "/v1/integration/sessions", { form_id: formId, mode });
+  createSession(formId: string, mode: SessionMode = "guide", voice?: string): Promise<SessionInfo> {
+    return this.request<SessionInfo>("POST", "/v1/integration/sessions", {
+      form_id: formId, mode, ...(voice ? { voice } : {}),
+    });
+  }
+
+  /** Voix proposées (identifiants stables, à passer à `createSession`). */
+  listVoices(): Promise<{ default: string; voices: Voice[] }> {
+    return this.request("GET", "/v1/voices");
+  }
+
+  /** Journal d'audit de la plateforme, du plus récent au plus ancien (pagination par `before`). */
+  auditLog(limit = 50, before?: number): Promise<{ events: AuditEvent[]; next_before: number | null }> {
+    const q = new URLSearchParams({ limit: String(limit), ...(before != null ? { before: String(before) } : {}) });
+    return this.request("GET", `/v1/audit?${q}`);
+  }
+
+  /** Consommation par jour (UTC) : sessions, validées, minutes d'audio et de connexion. */
+  usage(days = 30): Promise<{ depuis: string; jours: Record<string, unknown>[]; total: Record<string, number> }> {
+    return this.request("GET", `/v1/usage?days=${days}`);
+  }
+
+  /** Modes de session et leur description. */
+  listModes(): Promise<{ default: SessionMode; modes: { id: SessionMode; description: string }[] }> {
+    return this.request("GET", "/v1/modes");
   }
 
   /** Récupère le formulaire final (404 tant que la session n'est pas terminée). */
-  getResult(sessionId: string): Promise<{ statut: string; formulaire: Record<string, unknown> }> {
-    return this.request("GET", `/v1/integration/sessions/${sessionId}/result`);
+  /** `format: "fhir"` : QuestionnaireResponse FHIR R4 au lieu du JSON Djeli. */
+  getResult(sessionId: string, format: "json" | "fhir" = "json"): Promise<Record<string, unknown>> {
+    const q = format === "fhir" ? "?format=fhir" : "";
+    return this.request("GET", `/v1/integration/sessions/${sessionId}/result${q}`);
+  }
+
+  /** Définition du formulaire en Questionnaire FHIR R4. */
+  getQuestionnaire(formId: string): Promise<Record<string, unknown>> {
+    return this.request("GET", `/v1/integration/forms/${formId}?format=fhir`);
   }
 }
 

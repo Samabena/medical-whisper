@@ -60,6 +60,7 @@ class WebhookPublisher:
         data: dict | None = None,
         coalesce_key: str | None = None,
         endpoint: WebhookEndpoint | None = None,
+        extra: dict | None = None,
     ) -> str | None:
         """Met l'événement en file ; rend son `event_id`, ou None si le compte n'en veut pas."""
         endpoint = endpoint or await self._endpoints.get_for_account(account_id)
@@ -71,6 +72,7 @@ class WebhookPublisher:
         for cle, valeur in (("session_id", session_id), ("form_id", form_id), ("statut", statut)):
             if valeur is not None:
                 corps[cle] = valeur
+        corps.update(extra or {})  # ex. sandbox, replay_of (jamais de donnée clinique)
         if endpoint.mode is WebhookMode.COMPLET and data is not None:
             corps["data"] = data
         body = json.dumps(corps, ensure_ascii=False, separators=(",", ":"), default=str).encode()
@@ -88,13 +90,15 @@ class WebhookPublisher:
 
     # --- SessionEventsPort ----------------------------------------------------
     async def form_updated(
-        self, session_id: str, account_id: int, form_id: str, changes: dict, seq: int
+        self, session_id: str, account_id: int, form_id: str, changes: dict, seq: int,
+        sandbox: bool = False,
     ) -> None:
         if not changes:
             return
         await self.publish(
             account_id, "form.updated", session_id=session_id, form_id=form_id,
             data={"seq": seq, "champs": changes}, coalesce_key=f"{session_id}:form.updated",
+            extra={"sandbox": True} if sandbox else None,
         )
 
     async def session_finished(
@@ -105,11 +109,13 @@ class WebhookPublisher:
         statut: str,
         form: dict,
         corrections: list[dict],
+        sandbox: bool = False,
     ) -> None:
         type_ = "session.completed" if statut == "termine" else "session.incomplete"
         await self.publish(
             account_id, type_, session_id=session_id, form_id=form_id, statut=statut,
             data={"formulaire": form, "corrections": corrections},
+            extra={"sandbox": True} if sandbox else None,
         )
 
     async def send_test(self, account_id: int) -> str | None:
