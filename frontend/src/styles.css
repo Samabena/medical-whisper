@@ -148,6 +148,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.85em
   border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
 }
 .card + .card { margin-top: 18px; }
+.card-grid > .card + .card { margin-top: 0; }
 .card-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .card-header h3 { font-size: 15px; }
 .card-header .sub { color: var(--text-muted); font-size: 12.5px; margin-top: 2px; }
