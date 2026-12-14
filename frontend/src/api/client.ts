@@ -1,3 +1,4 @@
+import type { PatientConsent } from "../consent";
 // Client API typé : gère les jetons admin (access/refresh) avec rafraîchissement auto.
 import type {
   Account,
@@ -146,11 +147,12 @@ export const formsApi = {
 export type SessionMode = "guide" | "ambiant" | "dictee";
 
 export const integrationApi = {
-  createSession: (apiKey: string, formId: string, mode: SessionMode = "guide"): Promise<SessionInfo> =>
+  createSession: (apiKey: string, formId: string, mode: SessionMode = "guide", patientConsent?: PatientConsent): Promise<SessionInfo> =>
     fetch("/v1/integration/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-      body: JSON.stringify({ form_id: formId, mode }),
+      // OPS-25.1 : patient_consent exigé en mode ambiant.
+      body: JSON.stringify({ form_id: formId, mode, ...(patientConsent ? { patient_consent: patientConsent } : {}) }),
     }).then(parse),
   listForms: (apiKey: string): Promise<{ form_id: string; titre: string }[]> =>
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),

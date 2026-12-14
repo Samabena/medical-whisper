@@ -97,6 +97,8 @@ class Settings(BaseSettings):
     session_active_window_seconds: int = 4 * 3600
     # API-24.3 : plafond journalier des sessions ouvertes avec une clé de test (sbx_).
     sandbox_sessions_per_day: int = 50
+    # OPS-25.1 : consentement du patient exigé en mode ambiant (désactivable en démo interne).
+    ambient_consent_required: bool = True
     piper_binary: str = "piper"  # exécutable Piper (PATH ou chemin absolu) — backend `piper`
     piper_url: str = "http://piper:5000"  # serveur Piper HTTP — backend `piper_http`
 

@@ -158,6 +158,7 @@ async def sessions_recentes(
             "practitioner_id": s.practitioner_id, "epellations": s.nb_epellations,
             "corrections": s.nb_corrections,
             "audio_secondes": s.audio_secondes,
+            "consentement": s.consentement_methode.value if s.consentement_methode else None,
             "terminee_a": s.terminee_a.isoformat() if s.terminee_a else None,
         }
         for s in await sessions.list_recent(account.id, limit)

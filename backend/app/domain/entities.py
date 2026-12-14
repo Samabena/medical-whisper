@@ -15,6 +15,7 @@ from app.domain.errors import ValidationError
 from app.domain.value_objects import (
     WEBHOOK_EVENTS_CONFIGURABLES,
     Confidence,
+    ConsentMethod,
     DeliveryStatus,
     FieldType,
     FormStatus,
@@ -153,6 +154,11 @@ class LiveSession:
     ouverte_a: datetime | None = None
     terminee_a: datetime | None = None
     audio_secondes: float = 0.0
+    # OPS-25.1 : consentement du patient (méthode, moment, version du texte lu). Exigé en
+    # mode ambiant. Aucune donnée sur l'identité du patient.
+    consentement_methode: ConsentMethod | None = None
+    consentement_a: datetime | None = None
+    consentement_version: str | None = None
 
     def __post_init__(self) -> None:
         if self.practitioner_id is not None:

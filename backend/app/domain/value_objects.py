@@ -58,6 +58,17 @@ class SessionMode(str, Enum):
     DICTEE = "dictee"    # le médecin dicte : pas de conversation, questions en fin de dictée
 
 
+class ConsentMethod(str, Enum):
+    """Comment le consentement du patient a été recueilli (OPS-25.1, loi n° 2013-450).
+
+    Exigé en mode ambiant : la voix du patient est captée. Seule la méthode est tracée,
+    jamais l'identité du patient."""
+
+    ORAL = "oral"              # le médecin a lu le texte d'information, le patient a accepté
+    ECRIT = "ecrit"            # formulaire signé, conservé par l'établissement
+    PLATEFORME = "plateforme"  # recueilli dans le logiciel de la plateforme (admission, portail)
+
+
 class WebhookMode(str, Enum):
     """Contenu des webhooks d'un compte (EPIC 16).
 

@@ -101,6 +101,10 @@ class LiveSessionORM(Base):
     ouverte_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     terminee_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     audio_secondes: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    # OPS-25.1 : consentement du patient (méthode, moment, version du texte), sans identité.
+    consentement_methode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    consentement_a: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consentement_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class UsageRecordORM(Base):

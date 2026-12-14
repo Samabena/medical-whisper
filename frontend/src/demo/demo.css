@@ -54,6 +54,12 @@
 .dj-row > .grow { flex: 1 1 200px; min-width: 0; }
 .dj-note { font-size: 13px; color: var(--doux); line-height: 1.5; }
 
+/* OPS-25.1 : information du patient avant une session ambiante. */
+.dj-consent { border: 1px solid var(--ligne, #e3d8c4); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.dj-consent-texte { margin: 0; font-size: 14px; line-height: 1.55; }
+.dj-consent-case { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; font-weight: 600; cursor: pointer; }
+.dj-consent-case input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+
 /* --- Écran live ----------------------------------------------------------- */
 .dj-main { flex: 1; display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 24px; align-items: flex-start; }
 .dj-panel { background: var(--papier); border: 1px solid var(--trait); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; }

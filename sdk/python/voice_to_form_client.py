@@ -34,16 +34,29 @@ class VoiceToFormClient:
             raise VoiceToFormError(resp.status_code, _safe_json(resp))
         return resp.json()
 
-    def create_session(self, form_id: str, mode: str = "guide", voice: str | None = None) -> dict:
+    def create_session(
+        self, form_id: str, mode: str = "guide", voice: str | None = None,
+        patient_consent: str | None = None, consent_obtained_at: str | None = None,
+    ) -> dict:
         """Crée une session live. Renvoie {session_id, mode, voice, ws_url, token, language, form_schema}.
 
         `mode` : "guide" (conversation), "ambiant" (écoute silencieuse jusqu'au récap) ou
         "dictee" (le médecin dicte, questions ciblées seulement).
-        `voice` : identifiant de `list_voices()` ; absent = voix par défaut."""
+        `voice` : identifiant de `list_voices()` ; absent = voix par défaut.
+        `patient_consent` : "oral", "ecrit" ou "plateforme" — exigé en mode ambiant (texte à
+        présenter : `consent_text()`). `consent_obtained_at` : ISO 8601, défaut maintenant."""
         body: dict = {"form_id": form_id, "mode": mode}
         if voice:
             body["voice"] = voice
+        if patient_consent:
+            body["patient_consent"] = {"method": patient_consent}
+            if consent_obtained_at:
+                body["patient_consent"]["obtained_at"] = consent_obtained_at
         return self._request("POST", "/v1/integration/sessions", json=body)
+
+    def consent_text(self) -> dict:
+        """Texte d'information du patient (mode ambiant) : {version, langue, texte, methodes}."""
+        return self._request("GET", "/v1/consent")
 
     def list_voices(self) -> dict:
         """Voix proposées : {default, voices: [{id, label, langue, genre, description, statut}]}."""

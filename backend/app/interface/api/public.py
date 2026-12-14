@@ -2,6 +2,7 @@
 
 - GET /v1/voices        → voix proposées (identifiants stables).
 - GET /v1/modes         → modes de session (guidé, ambiant, dictée).
+- GET /v1/consent       → texte d'information du patient (mode ambiant, OPS-25.1).
 - GET /v1/audit         → journal d'audit de la plateforme (API-24.2).
 - GET /v1/openapi.json  → spécification OpenAPI limitée aux routes publiques
   (intégration + découverte), sans le portail Admin ni l'exploitation.
@@ -17,6 +18,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from app.application.consent import consent_info
 from app.domain.entities import Account, AuditEvent
 from app.domain.value_objects import SessionMode
 from app.interface import deps
@@ -45,6 +47,13 @@ async def lister_modes(_: Account = Depends(deps.current_account)) -> dict:
         "default": SessionMode.GUIDE.value,
         "modes": [{"id": m.value, "description": d} for m, d in MODES.items()],
     }
+
+
+@router.get("/consent")
+async def texte_consentement(_: Account = Depends(deps.current_account)) -> dict:
+    """OPS-25.1 : texte d'information à présenter au patient avant une session ambiante,
+    versionné, et méthodes de recueil acceptées par `patient_consent.method`."""
+    return consent_info()
 
 
 @router.get("/audit")

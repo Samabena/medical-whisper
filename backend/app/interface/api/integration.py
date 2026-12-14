@@ -13,7 +13,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.application.export.fhir import FHIR_MEDIA_TYPE, questionnaire, questionnaire_response
 from app.application.forms.schema import form_schema
@@ -25,11 +25,16 @@ from app.application.ports.result_store import SessionResultStore
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, ApiKey, UsageRecord
 from app.domain.errors import NotFoundError
-from app.domain.value_objects import SessionMode
+from app.domain.value_objects import ConsentMethod, SessionMode
 from app.infrastructure.config import Settings
 from app.interface import deps
 
 router = APIRouter(prefix="/v1/integration", tags=["Intégration"])
+
+
+class ConsentementPatient(BaseModel):
+    method: ConsentMethod = Field(description="oral, ecrit ou plateforme : voir GET /v1/consent.")
+    obtained_at: datetime | None = Field(None, description="Moment du recueil ; défaut : création de la session.")
 
 
 class CreerSessionRequete(BaseModel):
@@ -41,6 +46,9 @@ class CreerSessionRequete(BaseModel):
     mode: SessionMode = SessionMode.GUIDE
     # API-24.1 : identifiant d'une voix de GET /v1/voices ; absent = voix par défaut.
     voice: str | None = None
+    # OPS-25.1 : exigé en mode ambiant (la voix du patient est captée). Texte à présenter :
+    # GET /v1/consent. Aucune identité du patient.
+    patient_consent: ConsentementPatient | None = None
 
 
 class CreerSessionReponse(BaseModel):
@@ -48,6 +56,8 @@ class CreerSessionReponse(BaseModel):
     mode: SessionMode
     voice: str
     sandbox: bool = False  # API-24.3 : session ouverte avec une clé de test
+    # OPS-25.1 : version du texte d'information présenté au patient (null sans consentement).
+    consent_version: str | None = None
     ws_url: str
     token: str
     language: str
@@ -115,10 +125,14 @@ async def creer_session(
         forms, sessions, tokens, config.session_token_ttl_seconds, catalogue, audit,
         active_window_s=config.session_active_window_seconds,
         sandbox_per_day=config.sandbox_sessions_per_day,
+        consent_required=config.ambient_consent_required,
     )
     voix = body.voice or catalogue.default
+    consent = body.patient_consent
     res = await uc.execute(account, body.form_id, body.practitioner_id, body.mode, voix,
-                           sandbox=cle.sandbox)
+                           sandbox=cle.sandbox,
+                           consent=consent.method if consent else None,
+                           consent_at=consent.obtained_at if consent else None)
     # Usage : métadonnée de facturation uniquement (aucune donnée clinique).
     await usage.record(UsageRecord(account_id=account.id, endpoint="session_create"))
     return CreerSessionReponse(
@@ -126,6 +140,7 @@ async def creer_session(
         mode=body.mode,
         voice=voix,
         sandbox=cle.sandbox,
+        consent_version=res.consent_version,
         ws_url=_ws_url(request, res.session_id),
         token=res.token,
         language=res.language,

@@ -9,13 +9,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from app.application.consent import CONSENT_VERSION, MODES_AVEC_PATIENT
 from app.application.forms.schema import form_schema
 from app.application.voices import VoiceCatalog
 from app.application.ports.repositories import AuditRepo, FormRepo, SessionRepo
 from app.application.ports.token_service import EphemeralTokenPort
 from app.domain.entities import Account, AuditEvent, LiveSession
 from app.domain.errors import NotFoundError, QuotaExceededError, ValidationError
-from app.domain.value_objects import SessionMode, SessionStatus
+from app.domain.value_objects import ConsentMethod, SessionMode, SessionStatus
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class StartLiveSessionResult:
     form_schema: dict
     mode: SessionMode = SessionMode.GUIDE
     voice: str | None = None
+    consent_version: str | None = None  # OPS-25.1
 
 
 class StartLiveSession:
@@ -40,6 +42,7 @@ class StartLiveSession:
         audit: AuditRepo | None = None,
         active_window_s: int = 4 * 3600,
         sandbox_per_day: int = 50,
+        consent_required: bool = True,
     ) -> None:
         self._forms = forms
         self._sessions = sessions
@@ -49,6 +52,7 @@ class StartLiveSession:
         self._audit = audit
         self._fenetre_active = active_window_s
         self._sandbox_jour = sandbox_per_day
+        self._consentement_exige = consent_required
 
     async def execute(
         self,
@@ -58,6 +62,8 @@ class StartLiveSession:
         mode: SessionMode = SessionMode.GUIDE,
         voice: str | None = None,
         sandbox: bool = False,
+        consent: ConsentMethod | None = None,
+        consent_at: datetime | None = None,
     ) -> StartLiveSessionResult:
         form = await self._forms.get(account.id, form_id)
         if form is None:
@@ -65,6 +71,16 @@ class StartLiveSession:
         if voice and self._voices is not None and voice not in self._voices:
             raise ValidationError(f"Voix {voice!r} inconnue : voir GET /v1/voices.")
         now = datetime.now(tz=timezone.utc)
+        if consent is None and mode in MODES_AVEC_PATIENT and self._consentement_exige:
+            # OPS-25.1 : la voix du patient est captée, la plateforme doit attester son accord.
+            await self._journal(account.id, "session.refused", raison="consentement_absent", mode=mode.value)
+            raise ValidationError(
+                f"Mode {mode.value} : consentement du patient requis (loi n° 2013-450). "
+                "Informez le patient avec le texte de GET /v1/consent puis passez "
+                "patient_consent.method (oral, ecrit ou plateforme)."
+            )
+        if consent_at is not None and consent_at > now:
+            raise ValidationError("patient_consent.obtained_at ne peut pas être dans le futur.")
         if sandbox:
             await self._verifier_plafond_sandbox(account, now)
         else:
@@ -81,9 +97,17 @@ class StartLiveSession:
             voice=voice or None,
             sandbox=sandbox,
         )
+        if consent is not None:
+            session.consentement_methode = consent
+            session.consentement_a = consent_at or now
+            session.consentement_version = CONSENT_VERSION
         await self._sessions.add(session)
         await self._journal(account.id, "session.created", session.id, form_id=form_id,
                             mode=mode.value, voice=voice or None, sandbox=sandbox)
+        if consent is not None:
+            await self._journal(account.id, "consent.recorded", session.id, methode=consent.value,
+                                version=CONSENT_VERSION, mode=mode.value,
+                                recueilli_a=session.consentement_a.isoformat())
 
         jeton = self._tokens.mint(session.id, self._ttl)
         langue = (form.langue or account.langue).value
@@ -95,6 +119,7 @@ class StartLiveSession:
             form_schema=form_schema(form),
             mode=mode,
             voice=voice or None,
+            consent_version=session.consentement_version,
         )
 
     async def _verifier_quotas(self, account: Account, now: datetime) -> None:
