@@ -54,7 +54,7 @@ services:
     build:
       context: ./frontend
     profiles: [dev, prod]
-    ports: ["5173:80"]
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:5173:80"]
     networks: [internal]
     restart: unless-stopped
 
@@ -71,12 +71,16 @@ services:
   backend:
     <<: *backend-base
     profiles: [dev, prod]
-    ports: ["8000:8000"]
+    # SEC-25.3 : publié sur la machine seulement (BIND_ADDRESS=0.0.0.0 pour le réseau local) ;
+    # en prod, tout passe par Caddy (TLS, en-têtes).
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:8000:8000"]
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
-    command: uvicorn app.interface.main:app --host 0.0.0.0 --port 8000
+    # --proxy-headers : l'IP du client vient de X-Forwarded-For (Caddy, nginx), sinon tous les
+    # clients partagent l'IP du proxy et la même limite de débit.
+    command: uvicorn app.interface.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "*"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s

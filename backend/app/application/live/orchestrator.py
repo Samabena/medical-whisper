@@ -964,7 +964,12 @@ class RunLiveDialogue:
                         if done.is_set():
                             return
                         continue
-                    await conn.send_json({"type": "error", "message": ev.message})
+                    # SEC-25.3 : le message brut (URL du modèle, exception) reste dans les journaux.
+                    logger.error("Session %s : agent vocal en erreur (%s)", session.id, ev.message)
+                    await conn.send_json({
+                        "type": "error",
+                        "message": "L'assistant vocal a rencontré une erreur : session interrompue.",
+                    })
                     done.set()
                     return
                 elif isinstance(ev, AgentTurnEnd):

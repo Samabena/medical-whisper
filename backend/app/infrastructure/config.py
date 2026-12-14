@@ -143,6 +143,7 @@ class Settings(BaseSettings):
     admin_password_hash: str = ""  # OU hash argon2 (prod) — prioritaire s'il est fourni
     admin_access_ttl_minutes: int = 30
     admin_refresh_ttl_days: int = 7
+    admin_login_attempts_per_15_minutes: int = 10  # SEC-25.3 : force brute sur l'Admin
     rate_limit_per_minute: int = 120
     # Clé Fernet de chiffrement des secrets de webhook (EPIC 16), obligatoire pour les activer.
     # Générer : python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"

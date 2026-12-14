@@ -130,5 +130,7 @@ async def test_autre_erreur_garde_le_comportement_existant():
 
     conn = FakeConnection([])
     await _executer(SessionErreur(), conn)
-    assert {"type": "error", "message": "boom"} in conn.sent_json
+    erreurs = [m for m in conn.sent_json if m["type"] == "error"]
+    # SEC-25.3 : message générique ; le détail (« boom ») reste dans les journaux.
+    assert len(erreurs) == 1 and "boom" not in erreurs[0]["message"]
     assert not any(m["type"] == "final" for m in conn.sent_json)

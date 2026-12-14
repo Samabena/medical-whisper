@@ -225,11 +225,14 @@ async def tester_webhook(
 async def rejouer(
     event_id: str,
     account: Account = Depends(deps.current_account),
+    cle: ApiKey = Depends(deps.current_api_key),
     deliveries: WebhookDeliveryRepo = Depends(deps.webhook_delivery_repo),
     sessions: SessionRepo = Depends(deps.session_repo),
     publisher: WebhookPublisher = Depends(_publisher),
     audit: AuditRepo = Depends(deps.audit_repo),
 ) -> dict:
-    nouveau = await ReplayDelivery(deliveries, sessions, publisher).execute(account.id, event_id)
+    nouveau = await ReplayDelivery(deliveries, sessions, publisher).execute(
+        account.id, event_id, sandbox_only=cle.sandbox
+    )
     await _journal(audit, account.id, "webhook.replayed", nouveau, replay_of=event_id)
     return {"event_id": nouveau, "replay_of": event_id}

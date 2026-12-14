@@ -158,12 +158,13 @@ async def recuperer_resultat(
     request: Request,
     format: str | None = FORMAT_QUERY,
     account: Account = Depends(deps.current_account),
+    cle: ApiKey = Depends(deps.current_api_key),
     sessions: SessionRepo = Depends(deps.session_repo),
     results: SessionResultStore = Depends(deps.result_store),
     forms: FormRepo = Depends(deps.form_repo),
 ):
     uc = GetSessionResult(sessions, results)
-    result = await uc.execute(account, session_id)
+    result = await uc.execute(account, session_id, sandbox_only=cle.sandbox)
     if not _veut_fhir(request, format):
         return result
     # API-24.5 : QuestionnaireResponse du dossier (le formulaire donne types et libellés).

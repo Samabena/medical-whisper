@@ -13,9 +13,11 @@ class GetSessionResult:
         self._sessions = sessions
         self._results = results
 
-    async def execute(self, account: Account, session_id: str) -> dict:
+    async def execute(self, account: Account, session_id: str, sandbox_only: bool = False) -> dict:
+        """`sandbox_only` (clé de test, SEC-25.3) : seules les sessions de test sont lisibles ;
+        une clé de test fuitée n'ouvre aucun dossier réel."""
         session = await self._sessions.get(session_id)
-        if session is None or session.account_id != account.id:
+        if session is None or session.account_id != account.id or (sandbox_only and not session.sandbox):
             # Même réponse pour « inconnue » et « pas à vous » : pas de fuite d'existence.
             raise NotFoundError(f"Session {session_id!r} introuvable.")
         result = await self._results.get(session_id)

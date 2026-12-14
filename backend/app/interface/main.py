@@ -66,7 +66,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 def create_app() -> FastAPI:
     """Fabrique l'application (factory — facilite les tests et la configuration)."""
     settings = get_settings()
-    app = FastAPI(title="Voice-to-Form Live API", version="2.0.0", lifespan=lifespan)
+    # SEC-25.3 : en données réelles, pas de documentation interne (Admin, exploitation) ;
+    # le contrat public reste servi par /v1/openapi.json et /v1/docs.
+    interne = not settings.real_patient_data
+    app = FastAPI(
+        title="Voice-to-Form Live API", version="2.0.0", lifespan=lifespan,
+        docs_url="/docs" if interne else None, redoc_url="/redoc" if interne else None,
+        openapi_url="/openapi.json" if interne else None,
+    )
 
     if settings.cors_origins:
         app.add_middleware(
@@ -81,6 +88,10 @@ def create_app() -> FastAPI:
     from app.interface.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
 
     app.add_middleware(RateLimitMiddleware, limiter=InMemoryRateLimiter(settings.rate_limit_per_minute))
+    # SEC-25.3 : connexion Admin limitée par IP, en plus de la limite générale.
+    app.state.login_limiter = InMemoryRateLimiter(
+        settings.admin_login_attempts_per_15_minutes, window_seconds=15 * 60
+    )
     app.add_middleware(SecurityHeadersMiddleware)
 
     enregistrer_handlers(app)
