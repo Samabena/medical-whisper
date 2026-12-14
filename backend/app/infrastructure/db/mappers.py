@@ -15,6 +15,7 @@ from app.domain.entities import (
     WebhookEndpoint,
 )
 from app.domain.value_objects import (
+    ConsentMethod,
     DeliveryStatus,
     FieldType,
     FormStatus,
@@ -143,6 +144,9 @@ def session_to_domain(o: LiveSessionORM) -> LiveSession:
         ouverte_a=o.ouverte_a,
         terminee_a=o.terminee_a,
         audio_secondes=float(o.audio_secondes or 0.0),
+        consentement_methode=ConsentMethod(o.consentement_methode) if o.consentement_methode else None,
+        consentement_a=o.consentement_a,
+        consentement_version=o.consentement_version,
     )
 
 

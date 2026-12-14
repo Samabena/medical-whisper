@@ -1,9 +1,10 @@
 """Table de référence des alertes de cohérence (INNO-19.3, étape 1).
 
-⚠️ BROUILLON : bornes de PLAUSIBILITÉ (valeurs physiologiquement impossibles ou quasi
-impossibles chez l'adulte comme chez l'enfant), pas des normes cliniques. Elles doivent être
-relues et validées par un médecin référent avant la production : renseigner `VALIDATION`
-(qui, quand). Tant que `VALIDATION["par"]` est vide, chaque alerte porte `reference: "brouillon"`.
+Bornes de PLAUSIBILITÉ (valeurs physiologiquement impossibles ou quasi impossibles chez
+l'adulte comme chez l'enfant), pas des normes cliniques. Validation par le comité médical
+(OPS-25.4, Admin → Comité médical) : 3 médecins approuvent la version en service, identifiée
+par l'empreinte de ce contenu. Toute modification ici crée une nouvelle version à revalider ;
+tant qu'elle ne l'est pas, chaque alerte porte `reference: "brouillon"`.
 
 Les alertes ne modifient JAMAIS une valeur : elles sont annoncées pendant le récapitulatif,
 puis marquées « confirmée » (le médecin a validé malgré l'alerte) ou « corrigée ».
@@ -13,11 +14,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-VALIDATION: dict[str, str] = {"par": "", "le": "", "version": "brouillon-2026-12-09"}
-
-
 def reference_status() -> str:
-    return "validee" if VALIDATION.get("par") else "brouillon"
+    """« validee » si le comité médical a validé la version en service, sinon « brouillon »."""
+    from app.application.committee import ALERTES, VALIDEE, statut_en_service
+
+    return "validee" if statut_en_service(ALERTES) == VALIDEE else "brouillon"
 
 
 @dataclass(frozen=True)

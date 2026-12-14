@@ -73,7 +73,9 @@ def test_mode_de_session_choisi_a_la_creation():
     auth = {"X-API-Key": s.cle}
     defaut = client.post("/v1/integration/sessions", json={"form_id": "consult"}, headers=auth).json()
     assert defaut["mode"] == "guide"
-    r = client.post("/v1/integration/sessions", json={"form_id": "consult", "mode": "ambiant"}, headers=auth)
+    r = client.post("/v1/integration/sessions", json={
+        "form_id": "consult", "mode": "ambiant", "patient_consent": {"method": "oral"},
+    }, headers=auth)
     assert r.status_code == 201 and r.json()["mode"] == "ambiant"
     session = asyncio.run(s.sessions.get(r.json()["session_id"]))
     assert session.mode.value == "ambiant"

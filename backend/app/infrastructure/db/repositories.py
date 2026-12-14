@@ -175,6 +175,9 @@ class SqlSessionRepo:
             ouverte_a=session.ouverte_a,
             terminee_a=session.terminee_a,
             audio_secondes=session.audio_secondes,
+            consentement_methode=session.consentement_methode.value if session.consentement_methode else None,
+            consentement_a=session.consentement_a,
+            consentement_version=session.consentement_version,
         )
         self._s.add(orm)
         await self._s.commit()

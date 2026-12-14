@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { integrationApi, type SessionMode } from "../api/client";
 import type { FieldDef } from "../api/types";
+import { CONSENT_TEXT_FR, consentementOral } from "../consent";
 import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics, type FieldSource } from "../live/liveClient";
 import { decodeTo16k, streamPcm } from "../demo/replayFile";
 import "../demo/demo.css";
@@ -62,6 +63,11 @@ export function DemoPage() {
   const [recap, setRecap] = useState<string | null>(null);
   const [discreet, setDiscreet] = useState(false);
   const [mode, setMode] = useState<SessionMode>("guide");
+  // OPS-25.1 : en ambiant, le médecin lit le texte au patient et coche avant de démarrer.
+  const [consentOk, setConsentOk] = useState(false);
+  // OPS-25.2 : l'instance dit si elle accepte des données réelles (sinon : démo, fictives).
+  const [donneesReelles, setDonneesReelles] = useState(false);
+  const bloqueParConsentement = mode === "ambiant" && !consentOk;
   const [sources, setSources] = useState<Record<string, FieldSource>>({});
   const discreetRef = useRef(false);
   const [finalStatut, setFinalStatut] = useState<string | null>(null);
@@ -99,6 +105,7 @@ export function DemoPage() {
     try {
       const f = await integrationApi.listForms(apiKey.trim());
       sessionStorage.setItem(KEY_STORAGE, apiKey.trim());
+      integrationApi.hosting(apiKey.trim()).then((h) => setDonneesReelles(h.donnees === "reelles")).catch(() => setDonneesReelles(false));
       setForms(f);
       setFormId(f[0]?.form_id ?? "");
       if (f.length === 0) setError("Aucun formulaire publié pour cette clé.");
@@ -124,7 +131,9 @@ export function DemoPage() {
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
     setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setSources({}); setThinking(false); setSpeaking(false); setElapsed(0);
     try {
-      const info = await integrationApi.createSession(apiKey.trim(), formId, mode);
+      const info = await integrationApi.createSession(apiKey.trim(), formId, mode,
+        mode === "ambiant" ? consentementOral() : undefined);
+      if (mode === "ambiant") setConsentOk(false); // un patient = un consentement
       setTitre(info.form_schema.titre || formId);
       setFields(info.form_schema.fields || []);
       startRef.current = Date.now();
@@ -241,7 +250,7 @@ export function DemoPage() {
       <div className="dj">
         <header className="dj-header">
           <span className="dj-brand"><Logo /> djeli</span>
-          <span className="dj-pill dj-pill-neutral" style={{ marginLeft: "auto" }}>Démo · données fictives uniquement</span>
+          <span className="dj-pill dj-pill-neutral" style={{ marginLeft: "auto" }}>{donneesReelles ? "Instance de production" : "Démo · données fictives uniquement"}</span>
         </header>
         <div className="dj-setup">
           <div className="dj-setup-card">
@@ -280,11 +289,21 @@ export function DemoPage() {
                 <p className="dj-note">{MODES.find((m) => m.id === mode)?.aide}</p>
               </fieldset>
             )}
+            {forms.length > 0 && mode === "ambiant" && (
+              <div className="dj-consent" role="group" aria-labelledby="dj-consent-titre">
+                <p id="dj-consent-titre" className="dj-label">À lire au patient avant de commencer</p>
+                <p className="dj-consent-texte">{CONSENT_TEXT_FR}</p>
+                <label className="dj-consent-case">
+                  <input type="checkbox" checked={consentOk} onChange={(e) => setConsentOk(e.target.checked)} />
+                  Le patient a été informé et accepte (consentement oral, tracé sans son identité).
+                </label>
+              </div>
+            )}
             <div className="dj-row">
-              <button type="button" className="dj-btn dj-btn-primary" onClick={() => void start(true)} disabled={!formId || status === "connecting"}>
+              <button type="button" className="dj-btn dj-btn-primary" onClick={() => void start(true)} disabled={!formId || status === "connecting" || bloqueParConsentement}>
                 {status === "connecting" ? "Connexion…" : "Démarrer avec le micro"}
               </button>
-              <button type="button" className="dj-btn dj-btn-ghost" onClick={() => fileInput.current?.click()} disabled={!formId || status === "connecting"}>
+              <button type="button" className="dj-btn dj-btn-ghost" onClick={() => fileInput.current?.click()} disabled={!formId || status === "connecting" || bloqueParConsentement}>
                 Rejouer un enregistrement
               </button>
               <input ref={fileInput} type="file" accept="audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void startWithFile(f); }} />
@@ -303,7 +322,7 @@ export function DemoPage() {
         <span className="dj-brand"><Logo /> djeli</span>
         <div>
           <p style={{ fontWeight: 600 }}>{titre}</p>
-          <p style={{ fontSize: 13, color: "var(--doux)" }}>Patient fictif · démonstration</p>
+          <p style={{ fontSize: 13, color: "var(--doux)" }}>{donneesReelles ? "Consultation" : "Patient fictif · démonstration"}</p>
         </div>
         {running ? (
           <span className="dj-pill dj-pill-rec"><span className="dot" />En direct · {clock(elapsed)}</span>

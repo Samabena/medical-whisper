@@ -85,8 +85,8 @@ console de démo (`frontend/src/live/liveClient.ts`) fait exactement cela.
 
 ### Trois modes de session
 
-Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` ou
-`createSession(formId, "ambiant")`.
+Choisissez le mode à la création : `create_session(form_id, mode="guide")` ou
+`createSession(formId, "dictee")`. Le mode `ambiant` exige le consentement du patient (ci-dessous).
 
 | `mode` | Pour | Comportement de l'agent |
 |---|---|---|
@@ -95,6 +95,38 @@ Choisissez le mode à la création : `create_session(form_id, mode="ambiant")` o
 | `dictee` | compte rendu dicté | pas de conversation ni d'accusé ; seulement les questions ciblées (champ manquant ou douteux) |
 
 Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
+
+### Instance de démo ou de production
+
+`GET /v1/hosting` → `{donnees, region, avertissement}`. Sur une instance de démonstration
+(`donnees: "fictives"`, par exemple l'environnement de test hébergé en Californie), n'envoyez
+aucune donnée de vrai patient ; chaque session le rappelle aussi (`donnees` dans la réponse de
+création). Les données réelles ne sont acceptées que par les instances hébergées en Côte
+d'Ivoire ou installées chez vous (on-premise : `deploy/onprem/README.md`).
+
+### Consentement du patient (mode ambiant)
+
+En mode `ambiant`, la voix du patient est captée. Conformément à la loi n° 2013-450, le patient
+est informé et accepte **avant** la session ; votre backend l'atteste à la création :
+
+```python
+vtf.create_session("consultation_v1", mode="ambiant", patient_consent="oral")
+```
+```ts
+await vtf.createSession("consultation_v1", "ambiant", undefined, { method: "oral" });
+```
+
+- Texte d'information à présenter (versionné) : `GET /v1/consent` → `{version, texte, methodes}`.
+- `patient_consent.method` : `oral` (le médecin a lu le texte), `ecrit` (formulaire signé chez
+  vous) ou `plateforme` (accepté dans votre logiciel) ; `obtained_at` facultatif (défaut : maintenant).
+- Sans consentement, la session ambiante est refusée (422) et le refus est journalisé.
+- Djeli trace la méthode, le moment et la version du texte (`consent_version` dans la réponse,
+  `consent.recorded` dans le journal d'audit), **jamais l'identité du patient**.
+- Patient qui refuse : n'ouvrez pas de session ambiante ; le mode `dictee` (le médecin seul
+  parle) reste possible.
+- Le widget `<djeli-session mode="ambiant">` affiche le texte et les boutons « Le patient
+  accepte / refuse », puis envoie `patient_consent` à votre `session-url`, à transmettre tel
+  quel. Consentement déjà recueilli chez vous : attribut `consent-method="ecrit"` ou `"plateforme"`.
 
 ### API publique v1 : voix, modes, contrat
 

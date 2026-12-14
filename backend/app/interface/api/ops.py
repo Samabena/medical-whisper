@@ -11,5 +11,8 @@ router = APIRouter(tags=["Ops"])
 
 
 @router.get("/metrics")
-async def metrics(m: Metrics = Depends(deps.metrics)) -> dict:
+async def metrics(
+    m: Metrics = Depends(deps.metrics),
+    _: str = Depends(deps.require_admin),  # SEC-25.3 : volumes et latences = information interne
+) -> dict:
     return m.snapshot()

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.application.admin.api_keys import CreateApiKey, RevokeApiKey
+from app.interface.api.public import hosting_info
 from app.application.ports.repositories import (
     AccountRepo,
     ApiKeyRepo,
@@ -84,6 +85,7 @@ async def vue_ensemble(
             ),
         },
         "webhooks_disponibles": deps.webhooks_enabled(),
+        "hebergement": hosting_info(config),  # OPS-25.2
     }
 
 
@@ -158,6 +160,7 @@ async def sessions_recentes(
             "practitioner_id": s.practitioner_id, "epellations": s.nb_epellations,
             "corrections": s.nb_corrections,
             "audio_secondes": s.audio_secondes,
+            "consentement": s.consentement_methode.value if s.consentement_methode else None,
             "terminee_a": s.terminee_a.isoformat() if s.terminee_a else None,
         }
         for s in await sessions.list_recent(account.id, limit)
@@ -222,11 +225,14 @@ async def tester_webhook(
 async def rejouer(
     event_id: str,
     account: Account = Depends(deps.current_account),
+    cle: ApiKey = Depends(deps.current_api_key),
     deliveries: WebhookDeliveryRepo = Depends(deps.webhook_delivery_repo),
     sessions: SessionRepo = Depends(deps.session_repo),
     publisher: WebhookPublisher = Depends(_publisher),
     audit: AuditRepo = Depends(deps.audit_repo),
 ) -> dict:
-    nouveau = await ReplayDelivery(deliveries, sessions, publisher).execute(account.id, event_id)
+    nouveau = await ReplayDelivery(deliveries, sessions, publisher).execute(
+        account.id, event_id, sandbox_only=cle.sandbox
+    )
     await _journal(audit, account.id, "webhook.replayed", nouveau, replay_of=event_id)
     return {"event_id": nouveau, "replay_of": event_id}

@@ -1,3 +1,4 @@
+import type { PatientConsent } from "../consent";
 // Client API typé : gère les jetons admin (access/refresh) avec rafraîchissement auto.
 import type {
   Account,
@@ -94,6 +95,28 @@ export async function login(password: string): Promise<void> {
 }
 
 // --- Comptes --------------------------------------------------------------
+// --- Comité médical (OPS-25.4) ------------------------------------------------------------
+export type Referentiel = "alertes" | "lexique";
+export interface CommitteeMember { id: number; nom: string; specialite: string; actif: boolean; cree_a: string }
+export interface CommitteeAvis {
+  medecin: string; member_id: number; approuve: boolean; commentaire: string; le: string; saisi_par: string;
+}
+export interface ReferentielEtat {
+  referentiel: Referentiel; version: string; statut: "validee" | "en_revue" | "refusee" | "brouillon";
+  approbations: number; refus: number; requis: number; avis: CommitteeAvis[];
+  contenu?: Record<string, any>;
+}
+export const committeeApi = {
+  get: (): Promise<{ membres: CommitteeMember[]; referentiels: ReferentielEtat[] }> => adminFetch("/admin/api/committee"),
+  addMember: (nom: string, specialite: string): Promise<CommitteeMember> =>
+    adminFetch("/admin/api/committee/members", { method: "POST", body: JSON.stringify({ nom, specialite }) }),
+  setActive: (id: number, actif: boolean): Promise<CommitteeMember> =>
+    adminFetch(`/admin/api/committee/members/${id}`, { method: "PATCH", body: JSON.stringify({ actif }) }),
+  referentiel: (ref: Referentiel): Promise<ReferentielEtat> => adminFetch(`/admin/api/committee/referentiels/${ref}`),
+  decide: (ref: Referentiel, body: { version: string; member_id: number; approuve: boolean; commentaire: string }): Promise<ReferentielEtat> =>
+    adminFetch(`/admin/api/committee/referentiels/${ref}/decisions`, { method: "POST", body: JSON.stringify(body) }),
+};
+
 export const accountsApi = {
   list: (): Promise<Account[]> => adminFetch("/admin/api/accounts"),
   get: (id: number): Promise<Account> => adminFetch(`/admin/api/accounts/${id}`),
@@ -145,13 +168,19 @@ export const formsApi = {
 /** PROD-23.1 : guidé (conversation), ambiant (écoute silencieuse), dictée. */
 export type SessionMode = "guide" | "ambiant" | "dictee";
 
+export interface Hosting { donnees: "reelles" | "fictives"; region: string; avertissement: string | null }
+
 export const integrationApi = {
-  createSession: (apiKey: string, formId: string, mode: SessionMode = "guide"): Promise<SessionInfo> =>
+  createSession: (apiKey: string, formId: string, mode: SessionMode = "guide", patientConsent?: PatientConsent): Promise<SessionInfo> =>
     fetch("/v1/integration/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-      body: JSON.stringify({ form_id: formId, mode }),
+      // OPS-25.1 : patient_consent exigé en mode ambiant.
+      body: JSON.stringify({ form_id: formId, mode, ...(patientConsent ? { patient_consent: patientConsent } : {}) }),
     }).then(parse),
+  /** OPS-25.2 : données réelles ou fictives sur cette instance, région de traitement. */
+  hosting: (apiKey: string): Promise<Hosting> =>
+    fetch("/v1/hosting", { headers: { "X-API-Key": apiKey } }).then(parse),
   listForms: (apiKey: string): Promise<{ form_id: string; titre: string }[]> =>
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),
 };

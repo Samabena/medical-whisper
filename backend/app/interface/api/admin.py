@@ -6,13 +6,19 @@ Login par mot de passe → paire de jetons JWT (access court + refresh long).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import logging
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.application.admin.auth import AdminAuthenticator
 from app.application.ports.admin_tokens import AdminTokenService
 from app.infrastructure.config import Settings
+from app.domain.errors import QuotaExceededError, UnauthorizedError
 from app.interface import deps
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/api", tags=["Admin"])
 
@@ -39,11 +45,22 @@ class AccessReponse(BaseModel):
 @router.post("/login", response_model=TokensReponse)
 async def login(
     body: LoginRequete,
+    request: Request,
     auth: AdminAuthenticator = Depends(deps.admin_authenticator),
     tokens: AdminTokenService = Depends(deps.admin_token_service),
     config: Settings = Depends(deps.settings),
 ) -> TokensReponse:
-    auth.authenticate(body.password)  # lève 401 si incorrect
+    # SEC-25.3 : tentatives limitées par IP (force brute) ; argon2 hors de la boucle asynchrone,
+    # sinon chaque essai gèle un instant les sessions vocales en cours.
+    ip = request.client.host if request.client else "anon"
+    if not await request.app.state.login_limiter.allow(ip):
+        logger.warning("Admin : trop de tentatives de connexion depuis %s", ip)
+        raise QuotaExceededError("Trop de tentatives de connexion : réessayez dans 15 minutes.")
+    try:
+        await run_in_threadpool(auth.authenticate, body.password)  # lève 401 si incorrect
+    except UnauthorizedError:
+        logger.warning("Admin : mot de passe refusé depuis %s", ip)
+        raise
     access, refresh = tokens.issue_pair(config.admin_email)
     return TokensReponse(access_token=access, refresh_token=refresh)
 

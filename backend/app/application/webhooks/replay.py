@@ -24,7 +24,7 @@ class ReplayDelivery:
         self._sessions = sessions
         self._publisher = publisher
 
-    async def execute(self, account_id: int, event_id: str) -> str:
+    async def execute(self, account_id: int, event_id: str, sandbox_only: bool = False) -> str:
         d = await self._deliveries.get_by_event_id(event_id)
         if d is None or d.account_id != account_id:
             raise NotFoundError("Livraison introuvable pour ce compte.")
@@ -40,6 +40,9 @@ class ReplayDelivery:
             session = await self._sessions.get(d.session_id or "")
             if session is None or session.account_id != account_id:
                 raise NotFoundError("Session de la livraison introuvable.")
+            if sandbox_only and not session.sandbox:
+                # SEC-25.3 : une clé de test ne relance pas les livraisons de production.
+                raise NotFoundError("Livraison introuvable pour une clé de test.")
             if session.sandbox:
                 extra["sandbox"] = True
             statut = "termine" if session.statut is SessionStatus.COMPLETED else "incomplet"

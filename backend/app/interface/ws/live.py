@@ -194,10 +194,15 @@ async def live(
     )
     try:
         await uc.execute(conn, agent_session, form, session, language=langue)
-    except Exception as exc:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
+        # SEC-25.3 : le détail (adresses internes, messages des modèles) reste dans les journaux ;
+        # le navigateur reçoit un message générique et la référence de la session.
         logger.exception("Erreur dialogue live %s", session_id)
         try:
-            await conn.send_json({"type": "error", "message": str(exc)})
+            await conn.send_json({
+                "type": "error",
+                "message": f"Erreur interne : session interrompue (référence {session_id}).",
+            })
             await conn.close()
         except Exception:  # noqa: BLE001
             pass

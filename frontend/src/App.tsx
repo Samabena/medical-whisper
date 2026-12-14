@@ -12,6 +12,7 @@ import { DocsPage } from "./pages/DocsPage";
 import { DemoPage } from "./pages/DemoPage";
 import { MobilePage } from "./pages/MobilePage";
 import { DeveloperPortalPage } from "./pages/DeveloperPortalPage";
+import { CommitteePage } from "./pages/CommitteePage";
 
 function Protected({ children }: { children: ReactNode }) {
   const { authenticated } = useAuth();
@@ -40,6 +41,7 @@ export function App() {
         <Route path="accounts/:id/forms" element={<FormsPage />} />
         <Route path="console" element={<LiveConsolePage />} />
         <Route path="docs" element={<DocsPage />} />
+        <Route path="comite" element={<CommitteePage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

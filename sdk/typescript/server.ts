@@ -58,10 +58,20 @@ export class VoiceToForm {
   /** Crée une session live et renvoie le jeton à transmettre au frontend. */
   /** `mode` : "guide" (défaut, conversation), "ambiant" (écoute silencieuse jusqu'au récap)
    * ou "dictee" (le médecin dicte, questions ciblées seulement). */
-  createSession(formId: string, mode: SessionMode = "guide", voice?: string): Promise<SessionInfo> {
+  /** `patientConsent` : exigé en mode ambiant (texte à présenter : `consentText()`). */
+  createSession(
+    formId: string, mode: SessionMode = "guide", voice?: string,
+    patientConsent?: { method: "oral" | "ecrit" | "plateforme"; obtained_at?: string },
+  ): Promise<SessionInfo> {
     return this.request<SessionInfo>("POST", "/v1/integration/sessions", {
       form_id: formId, mode, ...(voice ? { voice } : {}),
+      ...(patientConsent ? { patient_consent: patientConsent } : {}),
     });
+  }
+
+  /** Texte d'information du patient avant une session ambiante (versionné). */
+  consentText(): Promise<{ version: string; langue: string; texte: string; methodes: { id: string; description: string }[] }> {
+    return this.request("GET", "/v1/consent");
   }
 
   /** Voix proposées (identifiants stables, à passer à `createSession`). */

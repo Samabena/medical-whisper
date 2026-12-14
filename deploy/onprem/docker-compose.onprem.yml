@@ -1,0 +1,55 @@
+# Djeli on-premise (OPS-25.2) : toute la chaîne tourne chez la plateforme, sur son GPU.
+# Aucune donnée de santé ne sort de son réseau : ni audio, ni transcription, ni dossier.
+#
+# Surcharge du docker-compose.yml racine, à lancer depuis la racine du dépôt :
+#   cp deploy/onprem/.env.example .env      # puis remplir (le backend lit le .env RACINE)
+#   docker compose -f docker-compose.yml -f deploy/onprem/docker-compose.onprem.yml \
+#     --profile prod --profile onprem up -d --build
+#
+# Ajoute le service `llm` (llama-server CUDA + Qwen3-Omni) sur le réseau interne, sans port
+# publié, et place les données persistantes dans DJELI_DATA_DIR. Voir deploy/onprem/README.md.
+
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    profiles: [onprem]
+    restart: unless-stopped
+    networks: [internal]          # réseau interne seulement : aucun port publié
+    volumes:
+      - ${DJELI_MODELS_DIR:-/srv/djeli/models}:/models:ro
+    # Mêmes réglages que infra/gpu/start-llama-server.sh (instance Novita). Écoute sur toutes les
+    # interfaces DU CONTENEUR : joignable par le seul backend, via le réseau Docker interne.
+    command: >-
+      --model /models/${LLM_MODEL_FILE:-Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf}
+      --mmproj /models/${LLM_MMPROJ_FILE:-mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf}
+      --host 0.0.0.0 --port 8080
+      --api-key ${LLM_API_KEY:?LLM_API_KEY obligatoire (openssl rand -hex 32)}
+      --parallel ${LLM_PARALLEL:-3} -c ${LLM_CTX:-36864}
+      --n-gpu-layers 999 --flash-attn on --jinja
+      --alias qwen3-omni --no-webui
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  backend:
+    depends_on:
+      llm: { condition: service_started }
+    ports: !reset []              # joignable par le seul reverse-proxy (compose >= 2.24)
+
+  frontend:
+    ports: !reset []
+
+  # Données persistantes chez la plateforme (remplace les chemins du Pôle IA).
+  db:
+    volumes:
+      - ${DJELI_DATA_DIR:-/srv/djeli}/postgres:/var/lib/postgresql/data
+  redis:
+    volumes:
+      - ${DJELI_DATA_DIR:-/srv/djeli}/redis:/data
+  proxy:
+    volumes:
+      - ${DJELI_DATA_DIR:-/srv/djeli}/caddy:/data

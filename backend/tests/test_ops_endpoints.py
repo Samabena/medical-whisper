@@ -12,7 +12,10 @@ from app.interface.main import create_app
 from tests.fakes import InMemorySessionRepo, InMemoryUsageRepo
 
 
-def test_metrics_endpoint(client):
+def test_metrics_reservees_a_l_admin(client):
+    """SEC-25.3 : volumes et latences ne sont pas publics."""
+    assert client.get("/metrics").status_code == 401
+    client.app.dependency_overrides[deps.require_admin] = lambda: "admin@local"
     r = client.get("/metrics")
     assert r.status_code == 200
     body = r.json()

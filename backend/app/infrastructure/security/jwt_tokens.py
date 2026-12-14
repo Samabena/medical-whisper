@@ -43,4 +43,7 @@ class JwtTokenService:
             raise UnauthorizedError("Jeton de session expiré.") from exc
         except jwt.InvalidTokenError as exc:
             raise UnauthorizedError("Jeton de session invalide.") from exc
+        if not isinstance(payload.get("aud"), str) or not payload.get("jti"):
+            # SEC-25.3 : un jeton signé d'un autre usage (jeton Admin) n'est pas un jeton de session.
+            raise UnauthorizedError("Jeton de session invalide.")
         return TokenClaims(session_id=payload["aud"], jti=payload["jti"])

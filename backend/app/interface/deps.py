@@ -177,9 +177,20 @@ def corrector() -> FormCorrectorPort | None:
 
 
 @lru_cache
-def coherence_checker() -> CoherenceChecker | None:
-    """Alertes de cohérence au récap (INNO-19.3) ; None si COHERENCE_ALERTS=false."""
+def _coherence_checker_construit() -> CoherenceChecker | None:
     return build_coherence_checker(get_settings())
+
+
+def coherence_checker() -> CoherenceChecker | None:
+    """Alertes de cohérence au récap (INNO-19.3) ; None si COHERENCE_ALERTS=false.
+
+    OPS-25.4 : en données réelles, une table d'alertes non validée par le comité médical
+    n'est pas utilisée (pas d'alerte « brouillon » devant un vrai patient)."""
+    from app.application.committee import ALERTES, VALIDEE, statut_en_service
+
+    if get_settings().real_patient_data and statut_en_service(ALERTES) != VALIDEE:
+        return None
+    return _coherence_checker_construit()
 
 
 @lru_cache
@@ -248,6 +259,22 @@ def usage_repo(session: AsyncSession = Depends(db_session)) -> UsageRepo:
 def audit_repo(session: AsyncSession = Depends(db_session)):
     """Journal d'audit par plateforme (API-24.2)."""
     return SqlAuditRepo(session)
+
+
+def committee_repo(session: AsyncSession = Depends(db_session)):
+    """Comité médical (OPS-25.4)."""
+    from app.infrastructure.db.committee_repo import SqlCommitteeRepo
+
+    return SqlCommitteeRepo(session)
+
+
+def medical_committee(repo=Depends(committee_repo)):
+    """Validation de la table des alertes et du lexique en service (OPS-25.4)."""
+    from app.application.committee import MedicalCommittee
+    from app.infrastructure.stt.lexicon import load_lexicon
+
+    s = get_settings()
+    return MedicalCommittee(repo, load_lexicon(s.stt_lexicon_dir), requis=s.committee_required_approvals)
 
 
 def webhook_endpoint_repo(session: AsyncSession = Depends(db_session)) -> WebhookEndpointRepo:

@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 from app.domain.entities import (
+    CommitteeDecision,
+    CommitteeMember,
     PractitionerTerm,
     Account,
     AuditEvent,
@@ -259,3 +261,34 @@ class InMemoryPractitionerTermRepo:
                and (practitioner_id is None or t.practitioner_id == practitioner_id)
                and (statut is None or t.statut.value == statut)]
         return sorted(res, key=lambda t: t.maj_a, reverse=True)[:limit]
+
+
+class InMemoryCommitteeRepo:
+    """Comité médical en mémoire (OPS-25.4)."""
+
+    def __init__(self) -> None:
+        self.membres: dict[int, CommitteeMember] = {}
+        self.avis: list[CommitteeDecision] = []
+
+    async def add_member(self, member):
+        member.id = len(self.membres) + 1
+        self.membres[member.id] = member
+        return member
+
+    async def get_member(self, member_id):
+        return self.membres.get(member_id)
+
+    async def list_members(self):
+        return list(self.membres.values())
+
+    async def update_member(self, member):
+        self.membres[member.id] = member
+        return member
+
+    async def add_decision(self, decision):
+        decision.id = len(self.avis) + 1
+        self.avis.append(decision)
+        return decision
+
+    async def list_decisions(self, referentiel, version=None):
+        return [d for d in self.avis if d.referentiel == referentiel and (version is None or d.version == version)]
