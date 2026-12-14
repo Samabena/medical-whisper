@@ -96,6 +96,14 @@ Choisissez le mode à la création : `create_session(form_id, mode="guide")` ou
 
 Dans tous les modes, l'agent lit le récapitulatif et attend la validation vocale.
 
+### Instance de démo ou de production
+
+`GET /v1/hosting` → `{donnees, region, avertissement}`. Sur une instance de démonstration
+(`donnees: "fictives"`, par exemple l'environnement de test hébergé en Californie), n'envoyez
+aucune donnée de vrai patient ; chaque session le rappelle aussi (`donnees` dans la réponse de
+création). Les données réelles ne sont acceptées que par les instances hébergées en Côte
+d'Ivoire ou installées chez vous (on-premise : `deploy/onprem/README.md`).
+
 ### Consentement du patient (mode ambiant)
 
 En mode `ambiant`, la voix du patient est captée. Conformément à la loi n° 2013-450, le patient

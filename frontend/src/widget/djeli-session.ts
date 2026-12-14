@@ -71,6 +71,7 @@ export class DjeliSessionElement extends HTMLElement {
   private discret = false;
   private finAgent = true;
   private consentement: PatientConsent | null = null;
+  private demo = false; // OPS-25.2 : instance en données fictives
 
   constructor() {
     super();
@@ -173,6 +174,7 @@ export class DjeliSessionElement extends HTMLElement {
     if (!r.ok) throw new Error(`Création de la session refusée (${r.status}).`);
     const s = await r.json();
     if (!s?.ws_url || !s?.token) throw new Error("Réponse de session-url sans ws_url ni token.");
+    this.demo = s.donnees === "fictives";
     const fields = s.form_schema?.fields;
     this.champs = Array.isArray(fields) ? fields.map((f: Champ) => ({ name: f.name, label: f.label || f.name })) : [];
     return { wsUrl: s.ws_url, token: s.token, sessionId: s.session_id ?? null };
@@ -217,6 +219,7 @@ export class DjeliSessionElement extends HTMLElement {
     bloc.append(etat, el("div", "sous", notes.length ? `${notes.length} champ(s) noté(s)` : "Remplissage du dossier à la voix"));
     tete.append(orbe, bloc);
     carte.append(tete);
+    if (this.demo) carte.append(el("div", "sous", "Démonstration : données fictives uniquement, aucun vrai patient."));
 
     if (this.phrase && this.etat !== "fini") carte.append(el("p", "phrase", `« ${this.phrase} »`));
     if (this.etat === "recap" && this.recap) carte.append(el("div", "recap", this.recap));

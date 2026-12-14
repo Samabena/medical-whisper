@@ -58,6 +58,8 @@ class CreerSessionReponse(BaseModel):
     sandbox: bool = False  # API-24.3 : session ouverte avec une clé de test
     # OPS-25.1 : version du texte d'information présenté au patient (null sans consentement).
     consent_version: str | None = None
+    # OPS-25.2 : « fictives » sur une instance de démo (aucun vrai patient), « reelles » sinon.
+    donnees: str = "fictives"
     ws_url: str
     token: str
     language: str
@@ -141,6 +143,7 @@ async def creer_session(
         voice=voix,
         sandbox=cle.sandbox,
         consent_version=res.consent_version,
+        donnees="reelles" if config.real_patient_data else "fictives",
         ws_url=_ws_url(request, res.session_id),
         token=res.token,
         language=res.language,

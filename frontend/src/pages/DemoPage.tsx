@@ -65,6 +65,8 @@ export function DemoPage() {
   const [mode, setMode] = useState<SessionMode>("guide");
   // OPS-25.1 : en ambiant, le médecin lit le texte au patient et coche avant de démarrer.
   const [consentOk, setConsentOk] = useState(false);
+  // OPS-25.2 : l'instance dit si elle accepte des données réelles (sinon : démo, fictives).
+  const [donneesReelles, setDonneesReelles] = useState(false);
   const bloqueParConsentement = mode === "ambiant" && !consentOk;
   const [sources, setSources] = useState<Record<string, FieldSource>>({});
   const discreetRef = useRef(false);
@@ -103,6 +105,7 @@ export function DemoPage() {
     try {
       const f = await integrationApi.listForms(apiKey.trim());
       sessionStorage.setItem(KEY_STORAGE, apiKey.trim());
+      integrationApi.hosting(apiKey.trim()).then((h) => setDonneesReelles(h.donnees === "reelles")).catch(() => setDonneesReelles(false));
       setForms(f);
       setFormId(f[0]?.form_id ?? "");
       if (f.length === 0) setError("Aucun formulaire publié pour cette clé.");
@@ -247,7 +250,7 @@ export function DemoPage() {
       <div className="dj">
         <header className="dj-header">
           <span className="dj-brand"><Logo /> djeli</span>
-          <span className="dj-pill dj-pill-neutral" style={{ marginLeft: "auto" }}>Démo · données fictives uniquement</span>
+          <span className="dj-pill dj-pill-neutral" style={{ marginLeft: "auto" }}>{donneesReelles ? "Instance de production" : "Démo · données fictives uniquement"}</span>
         </header>
         <div className="dj-setup">
           <div className="dj-setup-card">
@@ -319,7 +322,7 @@ export function DemoPage() {
         <span className="dj-brand"><Logo /> djeli</span>
         <div>
           <p style={{ fontWeight: 600 }}>{titre}</p>
-          <p style={{ fontSize: 13, color: "var(--doux)" }}>Patient fictif · démonstration</p>
+          <p style={{ fontSize: 13, color: "var(--doux)" }}>{donneesReelles ? "Consultation" : "Patient fictif · démonstration"}</p>
         </div>
         {running ? (
           <span className="dj-pill dj-pill-rec"><span className="dot" />En direct · {clock(elapsed)}</span>

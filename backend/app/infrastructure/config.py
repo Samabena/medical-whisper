@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_SECRET_MIN_LENGTH = 32
@@ -99,6 +99,13 @@ class Settings(BaseSettings):
     sandbox_sessions_per_day: int = 50
     # OPS-25.1 : consentement du patient exigé en mode ambiant (désactivable en démo interne).
     ambient_consent_required: bool = True
+    # OPS-25.2 : classe de données de l'instance et région où l'audio et les modèles tournent.
+    # Défaut sûr : données FICTIVES (dev, démo, instance Novita en Californie). Une instance
+    # en données réelles refuse de démarrer hors des régions autorisées (Côte d'Ivoire, ou
+    # serveur de la plateforme en on-premise déclaré dans sa région).
+    real_patient_data: bool = False
+    processing_region: str = "dev"  # ex. US-CA (Novita), CI (Abidjan)
+    real_data_regions: list[str] = ["CI"]
     piper_binary: str = "piper"  # exécutable Piper (PATH ou chemin absolu) — backend `piper`
     piper_url: str = "http://piper:5000"  # serveur Piper HTTP — backend `piper_http`
 
@@ -205,6 +212,22 @@ class Settings(BaseSettings):
     # allergie ↔ classe prescrite, doublon. LLM réservé au texte libre (optionnel).
     coherence_alerts: bool = True
     coherence_llm_backend: Literal["none", "openai_compat"] = "none"
+
+    @model_validator(mode="after")
+    def _donnees_reelles_en_region_autorisee(self) -> "Settings":
+        """OPS-25.2 : jamais de vraies données de santé hors des régions autorisées."""
+        if self.real_patient_data:
+            region = self.processing_region.strip().upper()
+            autorisees = {r.strip().upper() for r in self.real_data_regions}
+            if region not in autorisees:
+                raise ValueError(
+                    f"REAL_PATIENT_DATA=true interdit en région {self.processing_region!r} "
+                    f"(autorisées : {', '.join(sorted(autorisees))}). Les instances hors région "
+                    "(Novita, Californie) servent au développement et aux démos en données fictives."
+                )
+            if self.speech_agent == "stub":
+                raise ValueError("REAL_PATIENT_DATA=true avec SPEECH_AGENT=stub : configuration de démo.")
+        return self
 
     @field_validator("jwt_secret")
     @classmethod

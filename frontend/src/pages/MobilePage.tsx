@@ -65,11 +65,15 @@ export function MobilePage() {
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
+  const [avertissement, setAvertissement] = useState<string | null>(null);
+
   const loadForms = async () => {
     setError(null);
     try {
       const f = await integrationApi.listForms(apiKey.trim());
       sessionStorage.setItem(KEY_STORAGE, apiKey.trim());
+      // OPS-25.2 : sur une instance de démo, rappel de ne dicter aucun vrai patient.
+      integrationApi.hosting(apiKey.trim()).then((h) => setAvertissement(h.avertissement)).catch(() => setAvertissement(null));
       setForms(f);
       setFormId(f[0]?.form_id ?? "");
       if (f.length === 0) setError("Aucun formulaire publié pour cette clé.");
@@ -146,6 +150,7 @@ export function MobilePage() {
           </p>
         </div>
         {error && <p className="erreur" role="alert">{error}</p>}
+        {avertissement && <p className="sub" role="note" style={{ textAlign: "center", fontWeight: 600 }}>{avertissement}</p>}
         <div>
           <label htmlFor="djm-key">Clé API du centre</label>
           <input id="djm-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />

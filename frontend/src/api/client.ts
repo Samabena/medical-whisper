@@ -146,6 +146,8 @@ export const formsApi = {
 /** PROD-23.1 : guidé (conversation), ambiant (écoute silencieuse), dictée. */
 export type SessionMode = "guide" | "ambiant" | "dictee";
 
+export interface Hosting { donnees: "reelles" | "fictives"; region: string; avertissement: string | null }
+
 export const integrationApi = {
   createSession: (apiKey: string, formId: string, mode: SessionMode = "guide", patientConsent?: PatientConsent): Promise<SessionInfo> =>
     fetch("/v1/integration/sessions", {
@@ -154,6 +156,9 @@ export const integrationApi = {
       // OPS-25.1 : patient_consent exigé en mode ambiant.
       body: JSON.stringify({ form_id: formId, mode, ...(patientConsent ? { patient_consent: patientConsent } : {}) }),
     }).then(parse),
+  /** OPS-25.2 : données réelles ou fictives sur cette instance, région de traitement. */
+  hosting: (apiKey: string): Promise<Hosting> =>
+    fetch("/v1/hosting", { headers: { "X-API-Key": apiKey } }).then(parse),
   listForms: (apiKey: string): Promise<{ form_id: string; titre: string }[]> =>
     fetch("/v1/integration/forms", { headers: { "X-API-Key": apiKey } }).then(parse),
 };

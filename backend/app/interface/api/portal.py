@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.application.admin.api_keys import CreateApiKey, RevokeApiKey
+from app.interface.api.public import hosting_info
 from app.application.ports.repositories import (
     AccountRepo,
     ApiKeyRepo,
@@ -84,6 +85,7 @@ async def vue_ensemble(
             ),
         },
         "webhooks_disponibles": deps.webhooks_enabled(),
+        "hebergement": hosting_info(config),  # OPS-25.2
     }
 
 
