@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
-from app.application.export.fhir import questionnaire, questionnaire_response
+from app.application.export.fhir import ORIGINAL_TEXT, questionnaire, questionnaire_response, structure_definitions
 from app.domain.entities import FormDefinition, FormField, LiveSession
 from app.domain.value_objects import FieldType, FormStatus, Language
 from tests.test_integration_api import _client, _seed
@@ -34,7 +35,7 @@ def test_questionnaire():
     assert q["url"] == f"{BASE}/fhir/Questionnaire/consultation_v1" and q["version"] == "3"
     types = {i["linkId"]: i["type"] for i in q["item"]}
     assert types == {"nom": "string", "naissance": "date", "age": "integer", "temperature": "decimal",
-                     "sexe": "choice", "enceinte": "boolean", "symptomes": "text", "tension": "string"}
+                     "sexe": "open-choice", "enceinte": "boolean", "symptomes": "text", "tension": "string"}
     sexe = next(i for i in q["item"] if i["linkId"] == "sexe")
     assert [o["valueCoding"]["code"] for o in sexe["answerOption"]] == ["F", "M"]
     assert next(i for i in q["item"] if i["linkId"] == "nom")["required"] is True
@@ -64,7 +65,7 @@ def test_questionnaire_response_types_confiance_et_manquants():
     assert rep["temperature"]["answer"] == [{"valueDecimal": 38.5}]
     assert rep["sexe"]["answer"] == [{"valueCoding": {"code": "F", "display": "F"}}]
     assert rep["enceinte"]["answer"] == [{"valueBoolean": False}]
-    assert rep["symptomes"]["answer"] == [{"valueString": "toux"}, {"valueString": "fièvre"}]
+    assert rep["symptomes"]["answer"] == [{"valueString": "toux, fièvre"}]  # une seule réponse par item
     assert [i["linkId"] for i in qr["item"]] == ["nom", "naissance", "age", "temperature", "sexe",
                                                "enceinte", "symptomes"]  # ordre du formulaire
 
@@ -78,8 +79,45 @@ def test_valeur_non_convertible_gardee_en_texte():
     qr = questionnaire_response(_form(), session, result, BASE)
     assert qr["status"] == "in-progress" and "author" not in qr
     rep = {i["linkId"]: i for i in qr["item"]}
-    assert rep["naissance"]["answer"] == [{"valueString": "début mai 1982"}]
+    assert rep["naissance"]["answer"] == [
+        {"extension": [{"url": ORIGINAL_TEXT, "valueString": "début mai 1982"}]}]
     assert rep["age"]["extension"][0]["url"].endswith("valeur-non-convertie")
+
+
+def _reponse_de(champ: str, valeur) -> dict:
+    session = LiveSession(account_id=1, form_id="consultation_v1")
+    result = {"statut": "termine", "formulaire": {champ: {"valeur": valeur, "confiance": "confiant"}}}
+    return questionnaire_response(_form(), session, result, BASE)["item"][0]
+
+
+def test_regles_du_validateur_hl7():
+    """Défauts trouvés par le validateur officiel HL7 (validator_cli 7.0.10, FHIR 4.0.1)."""
+    q = questionnaire(_form(), BASE)
+    assert q["id"] == "consultation-v1" and q["name"] == "Consultation_v1"  # pas de « _ » dans un id
+    form = _form()
+    form.form_id = "2 visites"
+    q = questionnaire(form, BASE)
+    assert q["id"] == "2-visites" and q["name"] == "Q_2_visites" and q["url"].endswith("/2%20visites")
+
+    assert "valueDate" not in _reponse_de("naissance", "31/02/1982")["answer"][0]  # date inexistante
+    assert "valueDate" not in _reponse_de("naissance", "1982-13-01")["answer"][0]
+    assert "valueDecimal" not in _reponse_de("temperature", "nan")["answer"][0]
+    assert _reponse_de("sexe", "f")["answer"] == [{"valueCoding": {"code": "F", "display": "F"}}]
+    hors_liste = _reponse_de("sexe", "femme")
+    assert hors_liste["answer"] == [{"valueString": "femme"}] and "extension" in hors_liste
+
+    session = LiveSession(account_id=1, form_id="consultation_v1")
+    vide = questionnaire_response(_form(), session, {"statut": "incomplet", "formulaire": {}}, BASE,
+                                  authored=datetime(2026, 12, 14, 10, 0))
+    assert "item" not in vide and vide["authored"] == "2026-12-14T10:00:00+00:00"
+
+
+def test_definitions_des_extensions_publiees():
+    s = _seed()
+    r = _client(s).get("/v1/fhir/structure-definitions", headers={"X-API-Key": s.cle})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/fhir+json")
+    urls = [e["resource"]["url"] for e in r.json()["entry"]]
+    assert urls == [d["url"] for d in structure_definitions("http://testserver")]
 
 
 def test_api_resultat_et_formulaire_en_fhir():
