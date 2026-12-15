@@ -152,17 +152,22 @@ Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à 
 | `string` / `text` | `string` / `text` | `valueString` |
 | `date` | `date` | `valueDate` (« 03/05/1982 » → `1982-05-03`) |
 | `int` / `number` | `integer` / `decimal` | `valueInteger` / `valueDecimal` (« 38,5 » → 38.5) |
-| `enum` | `choice` (answerOption en Coding) | `valueCoding` |
+| `enum` | `open-choice` (answerOption en Coding) | `valueCoding`, ou `valueString` si la valeur dictée est hors liste |
 | `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
 
 - `status` : `completed` si le médecin a validé à la voix, `in-progress` sinon.
 - Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
-  `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`). Une valeur qui ne se
-  convertit pas au type attendu est gardée en `valueString`, marquée
-  `…/StructureDefinition/valeur-non-convertie`.
+  `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`).
+- Une valeur qui ne se convertit pas au type attendu (« début mai 1982 » pour une date) n'a pas
+  de `valueDate` : le texte dicté est dans `answer[0].extension` (extension standard
+  `originalText`), et l'item est marqué `…/StructureDefinition/valeur-non-convertie`.
+  **Affichez ces items à relire** : sinon la valeur dictée passerait inaperçue.
+- Nos deux extensions sont décrites par `GET /v1/fhir/structure-definitions` (Bundle) :
+  chargez-les une fois, sinon un validateur FHIR refuse les dossiers qui les portent.
 - `author.identifier` : pseudonyme du médecin s'il a été fourni ; jamais de nom. Le patient
   n'est pas désigné (`subject` absent) : reliez la réponse à votre dossier patient.
-- `questionnaire` = `…/fhir/Questionnaire/{form_id}|{version}`.
+- `questionnaire` = `…/fhir/Questionnaire/{form_id}|{version}`. L'`id` du `Questionnaire` remplace
+  les caractères interdits par « - » (`consultation_v1` → `consultation-v1`).
 
 ### Widget intégrable `<djeli-session>` (une ligne)
 
