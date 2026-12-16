@@ -29,6 +29,7 @@ from typing import Callable, ClassVar, Sequence
 from app.application.forms.prompt_builder import (
     build_spelling_transcription_prompt,
     build_transcription_instruction,
+    is_only_form_term,
     recites_terms,
 )
 from app.application.ports.llm import LlmError, LlmUnavailableError
@@ -75,6 +76,7 @@ class OmniSttSession:
         prompt: str,
         spelling_prompt: str,
         terms: Sequence[str] = (),
+        form_terms: Sequence[str] = (),
         plain_prompt: str = "",
         input_rate: int = 16_000,
         silence_ms: int = 900,
@@ -85,6 +87,7 @@ class OmniSttSession:
         self._prompt = prompt
         self._spelling_prompt = spelling_prompt
         self._terms = list(terms)  # liste présente dans prompt (détection de récitation)
+        self._form_terms = list(form_terms)  # ceux du formulaire seulement (libellés, choix)
         self._plain_prompt = plain_prompt  # même consigne, sans la liste
         self._spelling = False
         self._silence_ms = silence_ms
@@ -166,7 +169,9 @@ class OmniSttSession:
     async def _transcrire(self, audio: bytes) -> str:
         consigne = self._consigne()
         texte = await self._transcriber.transcribe(audio, prompt=consigne)
-        if consigne != self._prompt or not self._plain_prompt or not recites_terms(texte, self._terms):
+        if consigne != self._prompt or not self._plain_prompt:
+            return texte
+        if not (recites_terms(texte, self._terms) or is_only_form_term(texte, self._form_terms)):
             return texte
         # Le modèle a recopié le lexique : ce texte n'a pas été prononcé, il ne doit jamais
         # atteindre le formulaire. Seconde écoute sans liste (donc sans récitation possible).
@@ -263,13 +268,15 @@ class OmniSpeechAgent:
         language: Language,
         hotwords: list[str] | None = None,
     ) -> OmniSpeechSession:
-        termes = self.terms(list(hotwords or []))
+        du_formulaire = list(hotwords or [])
+        termes = self.terms(du_formulaire)
         stt = OmniSttSession(
             vad=self.vad.open(),
             transcriber=self.transcriber,
             prompt=build_transcription_instruction(language, termes),
             plain_prompt=build_transcription_instruction(language, []),
             terms=termes,
+            form_terms=du_formulaire,
             spelling_prompt=build_spelling_transcription_prompt(language),
             input_rate=self.input_rate,
             silence_ms=self.silence_ms,

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import aclosing
 from typing import Any, AsyncIterator
 
 import httpx
@@ -22,6 +23,11 @@ from app.application.ports.llm import LlmError, LlmUnavailableError
 logger = logging.getLogger(__name__)
 
 Message = dict[str, Any]
+
+# llama-server ferme une connexion inactive au bout de 5 s, le délai par défaut de httpx : une
+# requête envoyée à ce moment-là échouait et la session était perdue (LIVE-20.3). On jette donc
+# la connexion avant lui.
+KEEPALIVE_S = 2.0
 
 
 class OpenAICompatClient:
@@ -44,8 +50,26 @@ class OpenAICompatClient:
             base_url=self.base_url,
             headers=headers,
             timeout=httpx.Timeout(timeout_s, connect=connect_timeout_s),
+            limits=httpx.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S
+            ),
             transport=transport,
         )
+
+    async def _post(self, payload: dict[str, Any], *, stream: bool = False) -> httpx.Response:
+        """POST `/chat/completions`, retenté UNE fois si le serveur ferme sans répondre.
+
+        Aucun octet de réponse n'est arrivé : rejouer la requête ne répète rien à l'utilisateur.
+        Un délai dépassé ou une connexion refusée n'est pas retenté (vraie panne)."""
+
+        def requete() -> httpx.Request:
+            return self._http.build_request("POST", "/chat/completions", json=payload)
+
+        try:
+            return await self._http.send(requete(), stream=stream)
+        except httpx.RemoteProtocolError as exc:
+            logger.info("Connexion LLM fermée sans réponse, nouvelle tentative : %r", exc)
+            return await self._http.send(requete(), stream=stream)
 
     @staticmethod
     def _check_status(resp: httpx.Response, body: bytes | None = None) -> None:
@@ -78,7 +102,7 @@ class OpenAICompatClient:
             "temperature": temperature,
         }
         try:
-            async with self._http.stream("POST", "/chat/completions", json=payload) as resp:
+            async with aclosing(await self._post(payload, stream=True)) as resp:
                 if resp.status_code >= 400:
                     self._check_status(resp, await resp.aread())
                 async for line in resp.aiter_lines():
@@ -119,7 +143,7 @@ class OpenAICompatClient:
         if response_format is not None:
             payload["response_format"] = response_format
         try:
-            resp = await self._http.post("/chat/completions", json=payload)
+            resp = await self._post(payload)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             raise LlmUnavailableError(f"LLM injoignable : {exc!r}") from exc
         self._check_status(resp)

@@ -181,12 +181,36 @@ async def test_recitation_du_lexique_jamais_transmise():
     await session.close()
 
 
+async def test_non_transcrit_en_libelle_est_reecoute_sans_lexique():
+    """LIVE-20.3 : « Non » était transcrit « Nom du patient », et le refus du nom perdu."""
+    omni = FakeOmni("Nom du patient", "Non.")
+    agent, _, _ = _agent(omni, terms=lambda mots: [*mots, "Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR,
+                               hotwords=["Nom du patient", "Âge"])
+    await session.send_audio(voix(600) + silence(1000))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == ["Non."] and len(omni.appels) == 2
+    await session.close()
+
+
+async def test_nom_du_lexique_dit_seul_garde_le_lexique():
+    omni = FakeOmni("Kouassi.")
+    agent, _, _ = _agent(omni, terms=lambda mots: [*mots, "Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR,
+                               hotwords=["Nom du patient"])
+    await session.send_audio(voix(600) + silence(1000))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == ["Kouassi."] and len(omni.appels) == 1
+    await session.close()
+
+
 def test_detection_de_recitation():
     termes = ["Nom du patient", "Motif de consultation", "Niveau d'urgence", "faible", "Kouassi", "fièvre", "toux"]
     assert recites_terms("Motif de consultation : Niveau d'urgence : faible, Kouassi", termes)
     assert not recites_terms("Le patient Kouassi a de la fièvre et une toux.", termes)
     assert not recites_terms("Niveau d'urgence faible.", termes)
     assert not recites_terms("", termes) and not recites_terms("Kouassi", ["Kouassi"])
+
 
 async def test_transcription_speculative_reprise_a_la_fin_de_phrase():
     omni = FakeOmni("Il a quarante-cinq ans.", delai=0.01)

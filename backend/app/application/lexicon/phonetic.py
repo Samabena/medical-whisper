@@ -159,6 +159,12 @@ class PhoneticIndex:
         resultats.sort(key=lambda m: (-m.score, len(m.term)))
         return resultats[:limit]
 
+    def knows_all_words(self, text: str, domains: Sequence[str] | None = None) -> bool:
+        """Vrai si chaque mot est un terme du lexique (« Kouassi Yao » : deux noms connus)."""
+        connus = {n for e, n, _ in self._entries if domains is None or e.domain in domains}
+        mots = text.split()
+        return bool(mots) and all(normalize(m) in connus for m in mots)
+
     def suggest(self, word: str, domains: Sequence[str] | None = None) -> PhoneticMatch | None:
         """Le terme à proposer, ou None si rien n'est assez proche (→ épellation)."""
         meilleurs = self.search(word, domains, limit=2)

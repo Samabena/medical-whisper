@@ -294,6 +294,23 @@ def build_transcription_instruction(langue: Language, termes: Sequence[str]) -> 
 RECITATION_MIN_TERMS = 3
 
 
+def _mots_plats(s: str) -> str:
+    """Sans accents, casse ni ponctuation : « Niveau d'urgence : » → « niveau d urgence »."""
+    plat = unicodedata.normalize("NFD", s.casefold())
+    plat = "".join(c for c in plat if unicodedata.category(c) != "Mn")
+    return " ".join(re.findall(r"[a-z0-9]+", plat))
+
+
+def is_only_form_term(texte: str, termes_formulaire: Sequence[str]) -> bool:
+    """Vrai si `texte` n'est rien d'autre qu'un terme du formulaire.
+
+    Sur un mot très court, Qwen3-Omni récite le premier terme de la liste : « Non » devient
+    « Nom du patient » (constaté en LIVE-20.3). Limité aux termes du formulaire : un nom du
+    lexique dit seul (« Kouassi ») est une vraie réponse, que la liste aide à bien écrire."""
+    dit = _mots_plats(texte)
+    return bool(dit) and any(dit == _mots_plats(t) for t in termes_formulaire)
+
+
 def recites_terms(texte: str, termes: Sequence[str], minimum: int = RECITATION_MIN_TERMS) -> bool:
     """Vrai si `texte` recopie la liste de la consigne : `minimum` termes d'affilée, dans l'ordre.
 
@@ -302,13 +319,8 @@ def recites_terms(texte: str, termes: Sequence[str], minimum: int = RECITATION_M
     aussi citer trois termes voisins (« fièvre, toux, rhume ») : l'appelant ne doit donc pas
     jeter le texte, mais retranscrire avec une consigne sans liste, que rien ne peut réciter."""
 
-    def mots(s: str) -> str:
-        plat = unicodedata.normalize("NFD", s.casefold())
-        plat = "".join(c for c in plat if unicodedata.category(c) != "Mn")
-        return " ".join(re.findall(r"[a-z0-9]+", plat))
-
-    liste = [m for m in (mots(t) for t in termes) if m]
-    dit = f" {mots(texte)} "
+    liste = [m for m in (_mots_plats(t) for t in termes) if m]
+    dit = f" {_mots_plats(texte)} "
     return any(
         f" {' '.join(liste[i:i + minimum])} " in dit for i in range(len(liste) - minimum + 1)
     )
