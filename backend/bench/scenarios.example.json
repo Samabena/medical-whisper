@@ -67,6 +67,7 @@
       "steps": [
         {"say": "s1_identite.wav"},
         {"barge_in": "barge_in.wav", "after_ms": 700, "timeout": 30, "texte": "Attendez, ce n'est pas ça."},
+        {"wait": "transcript_user", "timeout": 15},
         {"wait": "agent_quiet", "timeout": 30}
       ],
       "expect": {"present": ["interrupted"]}

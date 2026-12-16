@@ -224,6 +224,12 @@ class OmniSttSession:
 class OmniSpeechSession(SandwichSpeechSession):
     """Session sandwich dont le STT est `OmniSttSession` ; la réponse reçoit l'audio."""
 
+    release_warm: Callable[[], None] = staticmethod(lambda: None)
+
+    async def close(self) -> None:
+        self.release_warm()
+        await super().close()
+
     async def _pump_stt(self) -> None:
         try:
             async for ev in self._stt_events():
@@ -270,6 +276,8 @@ class OmniSpeechAgent:
     turn_hold_ms: int = 0  # VOX-22.2
     # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
     terms: TermsFn = field(default=lambda mots: mots)
+    # Garde les connexions vers Omni ouvertes pendant une session ; rend de quoi arrêter.
+    keep_warm: Callable[[], Callable[[], None]] = field(default=lambda: lambda: None)
 
     async def open(
         self,
@@ -293,7 +301,7 @@ class OmniSpeechAgent:
             silence_ms=self.silence_ms,
             spelling_silence_ms=self.spelling_silence_ms,
         )
-        return OmniSpeechSession(
+        session = OmniSpeechSession(
             stt=stt,
             tts=self.tts,
             reply=self.reply_factory(persona, language),
@@ -304,3 +312,5 @@ class OmniSpeechAgent:
             filler_delay_ms=self.filler_delay_ms,
             turn_hold_ms=self.turn_hold_ms,
         )
+        session.release_warm = self.keep_warm()
+        return session

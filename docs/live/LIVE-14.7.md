@@ -160,3 +160,61 @@ réponse est « non ». Même montage, 5 passes : **28 scénarios réussis sur 3
 - **Reste :** une 8e passe a été coupée pendant la lecture du récapitulatif par une `AssertionError` de
   `websockets.legacy` (pong et audio envoyés en même temps), une fois sur tous les rejeux du jour.
   L'agent pose souvent une autre question juste avant de relire le nom.
+
+### Dernier rejeu du 2026-12-16 : serveur `websockets-sansio`
+
+Commit `e96335a`, 6 scénarios, 5 passes : **28 réussis sur 30**, aucune coupure WebSocket.
+
+- `epellation` 5/5 (« Gnamien Akissi »), `barge_in` 3/5, les quatre autres 5/5.
+- **`barge_in` :** 2 passes sans `interrupted`, déjà vu dans les rejeux précédents. Cause à chercher.
+- **Latence en hausse :** total serveur p50 3 102 ms et p95 5 242 ms (2 404 et 4 171 ms au rejeu
+  complet précédent). Cause inconnue : réseau, GPU ou changement de serveur WebSocket.
+
+### Coupure de l'agent corrigée (2026-12-16)
+
+`barge_in` 10/10, `toux` 10/10, les quatre autres scénarios 2/2 chacun : **28 réussis sur 28.**
+
+- Le serveur surveille le médecin jusqu'à la fin estimée de la **lecture** de l'audio, et non plus
+  jusqu'à la fin de son envoi.
+- Seuil en durée (`BARGE_IN_MIN_VOICED_MS`, 280 ms) et non en nombre de trames : la toux du banc fait
+  260 ms, « non » 320 ms.
+- Le scénario `barge_in` pouvait parler avant la réponse de l'agent : il l'attend maintenant, et exige
+  `interrupted` après sa phrase. Les scores d'avant (3/5, 4/5) ne sont donc pas comparables.
+- **Phrase qui coupe l'agent :** scénario allongé et rejoué 10 fois : 10 coupures, 10 phrases
+  transcrites, 10 réponses de l'agent. La fin est mal transcrite à chaque fois (« ce n'est pas A A »
+  au lieu de « ce n'est pas ça ») ; cause inconnue, à réécouter.
+- **Non vérifié :** l'écho sans casque (M5, M6), plus exposé qu'avant.
+
+### Où passe le temps (mesure du 2026-12-16)
+
+Backend en local, GPU Novita en Californie par le tunnel SSH. Médianes de 8 à 15 appels.
+
+| Étape | Durée |
+|---|---|
+| Aller-retour réseau, connexion ouverte | 570 ms |
+| Aller-retour réseau, connexion à rouvrir | 1 570 ms |
+| Ouverture TCP vers la passerelle Novita, sans tunnel | 340 ms |
+| Même requête `health` faite sur l'instance | moins de 1 ms |
+| Transcription (audio de 4,2 s, lexique) | 1 160 ms ; 1 530 ms si la connexion est à rouvrir |
+| Première phrase de la réponse | 950 ms |
+| Extraction | 930 ms |
+| GPU, sessions réelles : lecture de la consigne / écriture | 47 / 72 ms (p95 74 / 226 ms) |
+
+- **Le réseau domine, pas le GPU.** Transcription puis réponse s'enchaînent : deux trajets complets.
+- **Connexion jetée après 2 s** (`KEEPALIVE_S`, correctif du même jour) : elle est à rouvrir à presque
+  chaque tour, soit environ 0,4 s de plus sur la transcription. Corrigé ensuite (`warm_transport.py`).
+- L'audio joint à la réponse et l'extraction en parallèle ne changent presque rien.
+- Limite : le test répète le même audio, déjà en cache sur le GPU ; d'où la ligne « sessions réelles »,
+  tirée du journal de `llama-server`, qui n'isole pas l'encodage de l'audio.
+
+**Après correction** (connexions gardées ouvertes, 6 scénarios × 5 passes, 30/30 réussis, aucune
+reprise après coupure). Temps serveur, médiane (p95), en ms :
+
+| Rejeu du 2026-12-16 | Transcription | Texte de la réponse | Total | Premier son |
+|---|---|---|---|---|
+| Avant le serveur WebSocket sansio | 578 (1 414) | 1 502 (3 388) | 2 404 (4 171) | 2 547 |
+| Avec sansio | 670 (3 199) | 1 669 (3 371) | 3 102 (5 242) | 3 203 |
+| Connexions gardées ouvertes | 95 (2 627) | 1 305 (2 207) | 1 975 (3 988) | 2 079 |
+
+Un rejeu par configuration : l'écart entre les deux premiers reste inexpliqué. La cible de 700 ms
+n'est pas atteinte, et les tours les plus lents restent proches de 4 s.

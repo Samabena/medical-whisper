@@ -78,6 +78,7 @@ from app.application.ports.extractor import FormExtractorPort
 from app.application.ports.metrics import Metrics
 from app.application.ports.repositories import SessionRepo
 from app.application.ports.result_store import SessionResultStore
+from app.application.ports.tts import TTS_SAMPLE_RATE
 from app.application.ports.webhooks import SessionEventsPort
 from app.application.ports.speech_agent import (
     LLM_UNAVAILABLE,
@@ -139,7 +140,7 @@ class RunLiveDialogue:
         speculative_trigger: bool = False,
         barge_in: bool = False,
         barge_in_rms: float = 900.0,
-        barge_in_min_frames: int = 3,
+        barge_in_min_ms: int = 280,
         backchannel: bool = False,
         backchannel_text: str = "D'accord…",
         fallback_timeout_s: float = 10.0,
@@ -166,7 +167,7 @@ class RunLiveDialogue:
         self._speculative = speculative_trigger
         self._barge_in = barge_in
         self._barge_in_rms = barge_in_rms
-        self._barge_in_min_frames = barge_in_min_frames
+        self._barge_in_min_ms = barge_in_min_ms
         self._backchannel_on = backchannel
         self._backchannel_text = backchannel_text
         # Délai max pour prononcer le message de secours avant clôture (LIVE-12.5).
@@ -228,8 +229,20 @@ class RunLiveDialogue:
         last_partial = {"text": ""}
         # Suivi de la prise de parole de l'agent (pour le barge-in) et timing endpoint.
         speaking = {"on": False, "interrupted": False}
+        # L'audio part plus vite qu'il n'est joué : fin estimée de ce que le client a en file.
+        # Sans elle, l'agent passait pour silencieux alors que le médecin l'entendait encore.
+        playback = {"until": 0.0}
+
+        async def play(pcm: bytes) -> None:
+            debut = max(time.monotonic(), playback["until"])
+            playback["until"] = debut + len(pcm) / (2 * TTS_SAMPLE_RATE)
+            await conn.send_audio(pcm)
+
+        def audible() -> bool:
+            return bool(speaking["on"]) or time.monotonic() < playback["until"]
+
         # Compteur de trames micro « voisées » consécutives (VAD du barge-in).
-        voiced = {"n": 0}
+        voiced = {"ms": 0.0}  # durée de voix continue pendant que l'agent est audible
         # Budget de latence du tour (LIVE-20.2) : fin de parole → transcript → texte → 1er son.
         timing = TurnTiming()
         # Panne du LLM (LIVE-12.5) : message de secours en cours, clôture à sa fin.
@@ -921,27 +934,31 @@ class RunLiveDialogue:
                         user_voice["last"] = time.monotonic()  # pas de question pendant la parole
                     # Barge-in VAD (LIVE-7.4) : le micro streame en continu (silence compris),
                     # donc on ne coupe PAS sur une trame brute — sinon l'agent est interrompu
-                    # dès son premier mot. On exige N trames « voisées » (énergie > seuil)
-                    # CONSÉCUTIVES = vraie reprise de parole. L'annulation d'écho côté navigateur
+                    # dès son premier mot. On exige une durée de trames « voisées » (énergie >
+                    # seuil) CONSÉCUTIVES = vraie reprise de parole. L'annulation d'écho côté navigateur
                     # évite que la voix de l'agent captée par le micro déclenche un faux barge-in.
-                    if self._barge_in and speaking["on"]:
+                    if self._barge_in and audible():
                         if _rms_pcm16(msg.data) >= self._barge_in_rms:
-                            voiced["n"] += 1
+                            voiced["ms"] += len(msg.data) / (2 * self._replay_sample_rate) * 1000
                         else:
-                            voiced["n"] = 0
-                        if voiced["n"] >= self._barge_in_min_frames:
-                            voiced["n"] = 0
-                            speaking["interrupted"] = True
+                            voiced["ms"] = 0.0
+                        if voiced["ms"] >= self._barge_in_min_ms:
+                            voiced["ms"] = 0.0
+                            en_cours = bool(speaking["on"])
+                            # Réplique déjà envoyée en entier : le client vide sa file, mais rien
+                            # n'est à supprimer ici (la réponse suivante serait muette).
+                            speaking["interrupted"] = en_cours
                             speaking["on"] = False
+                            playback["until"] = 0.0
                             self._metric_incr("barge_in")
                             logger.info("Barge-in : parole détectée (VAD) → coupure de l'agent")
                             await conn.send_json({"type": "interrupted"})
-                            if isinstance(agent, InterruptibleSession):
+                            if en_cours and isinstance(agent, InterruptibleSession):
                                 # VOX-22.1 : la réplique coupée n'est plus générée ni
                                 # synthétisée ; la réponse au médecin ne l'attend pas.
                                 await agent.interrupt()
                     else:
-                        voiced["n"] = 0
+                        voiced["ms"] = 0.0
                     await agent.send_audio(msg.data)
                 elif isinstance(msg, Control):
                     type_ = msg.payload.get("type")
@@ -991,7 +1008,7 @@ class RunLiveDialogue:
                             self._metric_observe("endpoint_to_first_audio_ms", budget["total_ms"])
                         logger.info("Latence du tour : %s", budget)
                         await conn.send_json({"type": "metrics", **budget})
-                    await conn.send_audio(ev.data)
+                    await play(ev.data)
                 elif isinstance(ev, Transcript):
                     await conn.send_json(
                         {"type": "transcript", "speaker": ev.speaker, "text": ev.text, "final": ev.is_final}
@@ -1030,7 +1047,7 @@ class RunLiveDialogue:
                 elif isinstance(ev, Backchannel):
                     await conn.send_json({"type": "backchannel", "text": ev.text})
                     if ev.audio:
-                        await conn.send_audio(ev.audio)
+                        await play(ev.audio)
                 elif isinstance(ev, SpeechError):
                     if ev.code == LLM_UNAVAILABLE:
                         await on_llm_unavailable(ev)
