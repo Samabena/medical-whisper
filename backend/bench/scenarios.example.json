@@ -27,7 +27,7 @@
         {"wait": "awaiting_confirmation", "timeout": 60},
         {"wait": "agent_quiet", "timeout": 60},
         {"say": "correction_age.wav", "texte": "Non, il a cinquante-deux ans."},
-        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "form_state", "timeout": 60},
         {"wait": "agent_quiet", "timeout": 60},
         {"say": "oui_cest_bon.wav"}
       ],

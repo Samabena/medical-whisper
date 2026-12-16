@@ -24,11 +24,12 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable, ClassVar
+from typing import Callable, ClassVar, Sequence
 
 from app.application.forms.prompt_builder import (
     build_spelling_transcription_prompt,
     build_transcription_instruction,
+    recites_terms,
 )
 from app.application.ports.llm import LlmError, LlmUnavailableError
 from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint, Transcript
@@ -73,6 +74,8 @@ class OmniSttSession:
         transcriber: UtteranceTranscriberPort,
         prompt: str,
         spelling_prompt: str,
+        terms: Sequence[str] = (),
+        plain_prompt: str = "",
         input_rate: int = 16_000,
         silence_ms: int = 900,
         spelling_silence_ms: int = 1500,
@@ -81,6 +84,8 @@ class OmniSttSession:
         self._transcriber = transcriber
         self._prompt = prompt
         self._spelling_prompt = spelling_prompt
+        self._terms = list(terms)  # liste présente dans prompt (détection de récitation)
+        self._plain_prompt = plain_prompt  # même consigne, sans la liste
         self._spelling = False
         self._silence_ms = silence_ms
         self._spelling_silence_ms = spelling_silence_ms
@@ -159,7 +164,14 @@ class OmniSttSession:
             self._spec = None
 
     async def _transcrire(self, audio: bytes) -> str:
-        return await self._transcriber.transcribe(audio, prompt=self._consigne())
+        consigne = self._consigne()
+        texte = await self._transcriber.transcribe(audio, prompt=consigne)
+        if consigne != self._prompt or not self._plain_prompt or not recites_terms(texte, self._terms):
+            return texte
+        # Le modèle a recopié le lexique : ce texte n'a pas été prononcé, il ne doit jamais
+        # atteindre le formulaire. Seconde écoute sans liste (donc sans récitation possible).
+        logger.warning("Omni : récitation du lexique détectée, phrase retranscrite sans lexique.")
+        return await self._transcriber.transcribe(audio, prompt=self._plain_prompt)
 
     async def _transcrire_en_ordre(self) -> None:
         """Une phrase à la fois, dans l'ordre : endpoint puis final."""
@@ -251,10 +263,13 @@ class OmniSpeechAgent:
         language: Language,
         hotwords: list[str] | None = None,
     ) -> OmniSpeechSession:
+        termes = self.terms(list(hotwords or []))
         stt = OmniSttSession(
             vad=self.vad.open(),
             transcriber=self.transcriber,
-            prompt=build_transcription_instruction(language, self.terms(list(hotwords or []))),
+            prompt=build_transcription_instruction(language, termes),
+            plain_prompt=build_transcription_instruction(language, []),
+            terms=termes,
             spelling_prompt=build_spelling_transcription_prompt(language),
             input_rate=self.input_rate,
             silence_ms=self.silence_ms,

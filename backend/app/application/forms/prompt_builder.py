@@ -291,6 +291,29 @@ def build_transcription_instruction(langue: Language, termes: Sequence[str]) -> 
     return consigne
 
 
+RECITATION_MIN_TERMS = 3
+
+
+def recites_terms(texte: str, termes: Sequence[str], minimum: int = RECITATION_MIN_TERMS) -> bool:
+    """Vrai si `texte` recopie la liste de la consigne : `minimum` termes d'affilée, dans l'ordre.
+
+    Qwen3-Omni récite parfois le lexique au lieu de transcrire (constaté en LIVE-20.3 : des
+    noms et un diagnostic jamais prononcés entraient dans le dossier). Une vraie phrase peut
+    aussi citer trois termes voisins (« fièvre, toux, rhume ») : l'appelant ne doit donc pas
+    jeter le texte, mais retranscrire avec une consigne sans liste, que rien ne peut réciter."""
+
+    def mots(s: str) -> str:
+        plat = unicodedata.normalize("NFD", s.casefold())
+        plat = "".join(c for c in plat if unicodedata.category(c) != "Mn")
+        return " ".join(re.findall(r"[a-z0-9]+", plat))
+
+    liste = [m for m in (mots(t) for t in termes) if m]
+    dit = f" {mots(texte)} "
+    return any(
+        f" {' '.join(liste[i:i + minimum])} " in dit for i in range(len(liste) - minimum + 1)
+    )
+
+
 def build_spelling_transcription_prompt(language: Language) -> str:
     """Consigne « lettres seulement » pendant une épellation (LIVE-17.3).
 
