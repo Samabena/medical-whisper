@@ -184,3 +184,25 @@ Commit `e96335a`, 6 scénarios, 5 passes : **28 réussis sur 30**, aucune coupur
   transcrites, 10 réponses de l'agent. La fin est mal transcrite à chaque fois (« ce n'est pas A A »
   au lieu de « ce n'est pas ça ») ; cause inconnue, à réécouter.
 - **Non vérifié :** l'écho sans casque (M5, M6), plus exposé qu'avant.
+
+### Où passe le temps (mesure du 2026-12-16)
+
+Backend en local, GPU Novita en Californie par le tunnel SSH. Médianes de 8 à 15 appels.
+
+| Étape | Durée |
+|---|---|
+| Aller-retour réseau, connexion ouverte | 570 ms |
+| Aller-retour réseau, connexion à rouvrir | 1 570 ms |
+| Ouverture TCP vers la passerelle Novita, sans tunnel | 340 ms |
+| Même requête `health` faite sur l'instance | moins de 1 ms |
+| Transcription (audio de 4,2 s, lexique) | 1 160 ms ; 1 530 ms si la connexion est à rouvrir |
+| Première phrase de la réponse | 950 ms |
+| Extraction | 930 ms |
+| GPU, sessions réelles : lecture de la consigne / écriture | 47 / 72 ms (p95 74 / 226 ms) |
+
+- **Le réseau domine, pas le GPU.** Transcription puis réponse s'enchaînent : deux trajets complets.
+- **Connexion jetée après 2 s** (`KEEPALIVE_S`, correctif du même jour) : elle est à rouvrir à presque
+  chaque tour, soit environ 0,4 s de plus sur la transcription. À corriger en la gardant active.
+- L'audio joint à la réponse et l'extraction en parallèle ne changent presque rien.
+- Limite : le test répète le même audio, déjà en cache sur le GPU ; d'où la ligne « sessions réelles »,
+  tirée du journal de `llama-server`, qui n'isole pas l'encodage de l'audio.
