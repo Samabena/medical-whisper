@@ -160,3 +160,12 @@ réponse est « non ». Même montage, 5 passes : **28 scénarios réussis sur 3
 - **Reste :** une 8e passe a été coupée pendant la lecture du récapitulatif par une `AssertionError` de
   `websockets.legacy` (pong et audio envoyés en même temps), une fois sur tous les rejeux du jour.
   L'agent pose souvent une autre question juste avant de relire le nom.
+
+### Dernier rejeu du 2026-12-16 : serveur `websockets-sansio`
+
+Commit `e96335a`, 6 scénarios, 5 passes : **28 réussis sur 30**, aucune coupure WebSocket.
+
+- `epellation` 5/5 (« Gnamien Akissi »), `barge_in` 3/5, les quatre autres 5/5.
+- **`barge_in` :** 2 passes sans `interrupted`, déjà vu dans les rejeux précédents. Cause à chercher.
+- **Latence en hausse :** total serveur p50 3 102 ms et p95 5 242 ms (2 404 et 4 171 ms au rejeu
+  complet précédent). Cause inconnue : réseau, GPU ou changement de serveur WebSocket.
