@@ -202,7 +202,19 @@ Backend en local, GPU Novita en Californie par le tunnel SSH. Médianes de 8 à 
 
 - **Le réseau domine, pas le GPU.** Transcription puis réponse s'enchaînent : deux trajets complets.
 - **Connexion jetée après 2 s** (`KEEPALIVE_S`, correctif du même jour) : elle est à rouvrir à presque
-  chaque tour, soit environ 0,4 s de plus sur la transcription. À corriger en la gardant active.
+  chaque tour, soit environ 0,4 s de plus sur la transcription. Corrigé ensuite (`warm_transport.py`).
 - L'audio joint à la réponse et l'extraction en parallèle ne changent presque rien.
 - Limite : le test répète le même audio, déjà en cache sur le GPU ; d'où la ligne « sessions réelles »,
   tirée du journal de `llama-server`, qui n'isole pas l'encodage de l'audio.
+
+**Après correction** (connexions gardées ouvertes, 6 scénarios × 5 passes, 30/30 réussis, aucune
+reprise après coupure). Temps serveur, médiane (p95), en ms :
+
+| Rejeu du 2026-12-16 | Transcription | Texte de la réponse | Total | Premier son |
+|---|---|---|---|---|
+| Avant le serveur WebSocket sansio | 578 (1 414) | 1 502 (3 388) | 2 404 (4 171) | 2 547 |
+| Avec sansio | 670 (3 199) | 1 669 (3 371) | 3 102 (5 242) | 3 203 |
+| Connexions gardées ouvertes | 95 (2 627) | 1 305 (2 207) | 1 975 (3 988) | 2 079 |
+
+Un rejeu par configuration : l'écart entre les deux premiers reste inexpliqué. La cible de 700 ms
+n'est pas atteinte, et les tours les plus lents restent proches de 4 s.
