@@ -163,11 +163,13 @@ class Settings(BaseSettings):
     # Barge-in : la reprise de parole annule l'agent + la file TTS en cours.
     barge_in: bool = True
     # VAD serveur du barge-in : une trame micro est « voisée » si son énergie (RMS PCM16)
-    # dépasse ce seuil ; il faut N trames voisées CONSÉCUTIVES pour confirmer une vraie
+    # dépasse ce seuil ; il faut cette DURÉE de voix continue pour confirmer une vraie
     # reprise de parole. Le micro streame en continu (silence compris) : sans ce filtre, la
-    # moindre trame couperait l'agent dès son premier mot. ~85 ms/trame @ 16 kHz.
+    # moindre trame couperait l'agent dès son premier mot. En durée et non en trames : la
+    # console envoie ~85 ms par trame, un intégrateur peut en envoyer 20. Toux mesurée : 260 ms,
+    # « non » : 320 ms.
     barge_in_rms_threshold: float = 900.0
-    barge_in_min_voiced_frames: int = 3
+    barge_in_min_voiced_ms: int = 280
     # Backchannel : court accusé joué immédiatement pour masquer la latence.
     backchannel: bool = False
     backchannel_text: str = "D'accord…"

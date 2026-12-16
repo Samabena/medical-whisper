@@ -169,3 +169,16 @@ Commit `e96335a`, 6 scénarios, 5 passes : **28 réussis sur 30**, aucune coupur
 - **`barge_in` :** 2 passes sans `interrupted`, déjà vu dans les rejeux précédents. Cause à chercher.
 - **Latence en hausse :** total serveur p50 3 102 ms et p95 5 242 ms (2 404 et 4 171 ms au rejeu
   complet précédent). Cause inconnue : réseau, GPU ou changement de serveur WebSocket.
+
+### Coupure de l'agent corrigée (2026-12-16)
+
+`barge_in` 10/10, `toux` 10/10, les quatre autres scénarios 2/2 chacun : **28 réussis sur 28.**
+
+- Le serveur surveille le médecin jusqu'à la fin estimée de la **lecture** de l'audio, et non plus
+  jusqu'à la fin de son envoi.
+- Seuil en durée (`BARGE_IN_MIN_VOICED_MS`, 280 ms) et non en nombre de trames : la toux du banc fait
+  260 ms, « non » 320 ms.
+- Le scénario `barge_in` pouvait parler avant la réponse de l'agent : il l'attend maintenant, et exige
+  `interrupted` après sa phrase. Les scores d'avant (3/5, 4/5) ne sont donc pas comparables.
+- **Non vérifié :** que la phrase qui coupe l'agent est bien transcrite (le scénario se ferme avant),
+  et l'écho sans casque (M5, M6), plus exposé qu'avant.

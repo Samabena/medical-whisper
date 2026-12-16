@@ -215,7 +215,7 @@ async def test_barge_in_interrompt_l_agent():
         sessions,
         metrics=metrics,
         barge_in=True,
-        barge_in_min_frames=2,  # 2 trames voisées suffisent (déterministe pour le test)
+        barge_in_min_ms=60,  # 2 trames voisées (32 ms) suffisent (déterministe pour le test)
     )
     await asyncio.wait_for(uc.execute(conn, agent, form, session), timeout=5)
 
@@ -271,7 +271,7 @@ async def test_barge_in_ignore_le_silence():
         sessions,
         metrics=metrics,
         barge_in=True,
-        barge_in_min_frames=2,
+        barge_in_min_ms=60,
     )
     await asyncio.wait_for(uc.execute(conn, agent, form, session), timeout=5)
 

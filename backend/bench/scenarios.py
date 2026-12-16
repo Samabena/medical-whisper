@@ -320,9 +320,14 @@ async def run_scenario(
                     else:
                         curseur = await journal.wait(step["wait"], curseur, timeout) + 1
                 elif "barge_in" in step:
+                    # La réponse à la dernière phrase, pas l'accueil : sinon on parle avant l'agent.
+                    if says:
+                        curseur = max(curseur, sum(e.t < says[-1][1] for e in journal.events))
                     curseur = await journal.wait("agent_audio", curseur, timeout) + 1
                     await asyncio.sleep(int(step.get("after_ms", 600)) / 1000)
                     await dire(step["barge_in"])
+                    # La coupure doit venir de cette phrase (`interrupted` ailleurs ne compte pas).
+                    await journal.wait("interrupted", curseur, 2)
                 elif "operator" in step:
                     await asyncio.to_thread(operator, f"  ▶ {step['operator']} (Entrée) ")
                 elif step.get("close"):
