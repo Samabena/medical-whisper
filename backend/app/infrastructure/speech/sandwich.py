@@ -252,12 +252,12 @@ class SandwichSpeechSession:
         if setter is not None:
             setter(context)
 
-    async def set_spelling_mode(self, on: bool) -> None:
+    async def set_spelling_mode(self, on: bool, *, answering: bool = False) -> None:
         """Épellation (LIVE-17.3) : relaie la consigne « lettres seulement » au STT s'il la gère."""
         self._spelling = on  # pendant l'épellation, pas de retenue sémantique (VOX-22.2)
         setter = getattr(self.stt, "set_spelling_mode", None)
         if setter is not None:
-            await setter(on)
+            await setter(on, answering=answering)
 
     async def say(self, text: str) -> None:
         """Prononce un texte imposé (récapitulatif…) : transcript + TTS, hors LLM.

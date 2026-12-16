@@ -173,9 +173,12 @@ class SpellingModeSession(Protocol):
     Pendant une épellation, la transcription doit rendre des lettres (« K, O, deux S ») et non
     des mots devinés. Avec Qwen3-Omni (EPIC 14) la consigne change ; avec Whisper on règle
     l'équivalent (seuil de fin de parole plus long). Capacité optionnelle (isinstance).
+
+    `answering` : l'épellation vient d'être relue, on attend « oui » ou « non ». La consigne
+    « lettres seulement » ferait entendre « Oui, c'est bon » comme « O, U, I… » (LIVE-20.3).
     """
 
-    async def set_spelling_mode(self, on: bool) -> None:
+    async def set_spelling_mode(self, on: bool, *, answering: bool = False) -> None:
         ...
 
 

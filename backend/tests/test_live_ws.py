@@ -39,8 +39,8 @@ class FakeExtractor:
         *,
         allow_overwrite: bool = False,
     ) -> FormState:
-        if "Martin" in transcript:
-            partiel.values["nom"] = FieldValue("Martin", Confidence.CONFIANT)
+        if "Kouassi" in transcript:
+            partiel.values["nom"] = FieldValue("Kouassi", Confidence.CONFIANT)
         return partiel
 
 
@@ -77,7 +77,7 @@ def _setup() -> SimpleNamespace:
     app.dependency_overrides[deps.extractor] = lambda: FakeExtractor()
     app.dependency_overrides[deps.speech_agent] = lambda: StubSpeechAgent(
         script=[
-            ScriptedTurn("Le patient s'appelle Martin", "Merci"),
+            ScriptedTurn("Le patient s'appelle Kouassi", "Merci"),
             ScriptedTurn("oui c'est bon", "Parfait"),  # validation vocale du récap
         ]
     )
@@ -107,8 +107,8 @@ def test_dialogue_live_remplit_le_formulaire():
         final = _recevoir_jusqu_au_final(ws)
 
     assert final is not None
-    assert final["form"]["nom"]["valeur"] == "Martin"
-    assert asyncio.run(s.results.get(s.session.id))["formulaire"]["nom"]["valeur"] == "Martin"
+    assert final["form"]["nom"]["valeur"] == "Kouassi"
+    assert asyncio.run(s.results.get(s.session.id))["formulaire"]["nom"]["valeur"] == "Kouassi"
 
 
 def test_consommation_enregistree_a_la_fin():

@@ -120,3 +120,43 @@ def test_config_llm_par_defaut_local_et_sans_cle():
     assert s.llm_url.startswith("http://127.0.0.1")
     assert s.llm_api_key == ""
     assert s.llm_model == "qwen3-omni"
+
+@pytest.mark.parametrize("coupures", [1, 2])
+@pytest.mark.parametrize("flux", [True, False])
+async def test_connexion_fermee_sans_reponse_retentee_une_seule_fois(coupures, flux):
+    """LIVE-20.3 : llama-server fermait la connexion inactive, et la session était perdue."""
+    appels = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        appels.append(json.loads(req.content)["messages"])
+        if len(appels) <= coupures:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        corps = sse("ok") if flux else json.dumps({"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(200, content=corps)
+
+    client = client_pour(handler)
+    messages = [{"role": "user", "content": "x"}]
+
+    async def appeler() -> str:
+        if flux:
+            return "".join([m async for m in client.stream_chat(messages)])
+        return await client.chat(messages)
+
+    if coupures == 1:
+        assert await appeler() == "ok"
+    else:
+        with pytest.raises(LlmUnavailableError):
+            await appeler()
+    assert appels == [messages] * 2
+
+
+async def test_delai_depasse_jamais_retente():
+    appels = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        appels.append(1)
+        raise httpx.ReadTimeout("lent")
+
+    with pytest.raises(LlmUnavailableError):
+        await client_pour(handler).chat([{"role": "user", "content": "x"}])
+    assert len(appels) == 1

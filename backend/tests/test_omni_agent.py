@@ -13,8 +13,10 @@ from typing import AsyncIterator
 
 import pytest
 
+from app.application.forms.prompt_builder import recites_terms
 from app.application.live.connection import AudioFrame
 from app.application.live.orchestrator import RunLiveDialogue
+from app.application.live.spelling_mode import is_respelling
 from app.application.ports.llm import LlmError, LlmUnavailableError
 from app.application.ports.speech_agent import (
     LLM_UNAVAILABLE,
@@ -167,6 +169,50 @@ async def test_consigne_avec_lexique_du_formulaire():
     await session.close()
 
 
+async def test_recitation_du_lexique_jamais_transmise():
+    """LIVE-20.3 : Omni recopiait le lexique ; « Daouda » et « paludisme » entraient au dossier."""
+    lexique = ["Kouassi", "Yao", "Daouda", "paludisme", "toux"]
+    omni = FakeOmni("Kouassi, Yao, Daouda, paludisme, toux. Non, il a 52 ans.", "Non, il a 52 ans.")
+    agent, _, _ = _agent(omni, terms=lambda mots: lexique)
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+    await session.send_audio(voix(600) + silence(1000))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == ["Non, il a 52 ans."]
+    assert "Daouda" in omni.appels[0][1] and "Daouda" not in omni.appels[1][1]
+    await session.close()
+
+
+async def test_non_transcrit_en_libelle_est_reecoute_sans_lexique():
+    """LIVE-20.3 : « Non » était transcrit « Nom du patient », et le refus du nom perdu."""
+    omni = FakeOmni("Nom du patient", "Non.")
+    agent, _, _ = _agent(omni, terms=lambda mots: [*mots, "Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR,
+                               hotwords=["Nom du patient", "Âge"])
+    await session.send_audio(voix(600) + silence(1000))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == ["Non."] and len(omni.appels) == 2
+    await session.close()
+
+
+async def test_nom_du_lexique_dit_seul_garde_le_lexique():
+    omni = FakeOmni("Kouassi.")
+    agent, _, _ = _agent(omni, terms=lambda mots: [*mots, "Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR,
+                               hotwords=["Nom du patient"])
+    await session.send_audio(voix(600) + silence(1000))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == ["Kouassi."] and len(omni.appels) == 1
+    await session.close()
+
+
+def test_detection_de_recitation():
+    termes = ["Nom du patient", "Motif de consultation", "Niveau d'urgence", "faible", "Kouassi", "fièvre", "toux"]
+    assert recites_terms("Motif de consultation : Niveau d'urgence : faible, Kouassi", termes)
+    assert not recites_terms("Le patient Kouassi a de la fièvre et une toux.", termes)
+    assert not recites_terms("Niveau d'urgence faible.", termes)
+    assert not recites_terms("", termes) and not recites_terms("Kouassi", ["Kouassi"])
+
+
 async def test_transcription_speculative_reprise_a_la_fin_de_phrase():
     omni = FakeOmni("Il a quarante-cinq ans.", delai=0.01)
     agent, _, _ = _agent(omni)
@@ -242,6 +288,33 @@ async def test_epellation_change_la_consigne_et_le_silence():
     await session.set_spelling_mode(False)
     assert vad.sessions[0].silence_ms == 900
     await session.close()
+
+
+@pytest.mark.parametrize(("ecoutes", "attendu"), [
+    (["Oui, c'est bon."], "Oui, c'est bon."),
+    (["Non, K, O, N, E"], "Non, K, O, N, E"),
+    (["G N A M I E N", "G, N, A, deux M"], "G, N, A, deux M"),  # ré-épelé : réécouté en lettres
+])
+async def test_reponse_a_la_relecture_des_lettres(ecoutes, attendu):
+    """LIVE-20.3 : « Oui, c'est bon » devenait « O, U, I, deux L… » et bloquait la session."""
+    omni = FakeOmni(*ecoutes)
+    agent, vad, _ = _agent(omni, terms=lambda mots: ["Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+    await session.update_context("état", phase="epellation")
+    await session.set_spelling_mode(True, answering=True)
+    assert vad.sessions[0].silence_ms == 1500  # pauses entre lettres toujours acceptées
+    await session.send_audio(voix(600) + silence(1600))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == [attendu] and len(omni.appels) == len(ecoutes)
+    premiere = omni.appels[0][1]
+    assert "lettre par lettre" not in premiere and "Kouassi" not in premiere
+    await session.close()
+
+
+def test_ne_confond_pas_phrase_et_epellation():
+    assert is_respelling("K, O, N, E") and is_respelling("G N A M I E N")
+    for texte in ("Il y a une toux", "Oui, c'est bon", "C'est ça", "Non, K, O, N", ""):
+        assert not is_respelling(texte)
 
 
 async def test_hors_collecte_pas_de_reponse_automatique():

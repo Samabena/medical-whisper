@@ -109,3 +109,54 @@ Les seuils restent à fixer avec l'équipe. Les mesures de ce ticket les aliment
 
 Rappel : ces scénarios utilisent de vraies voix. Les phrases en voix de synthèse du banc
 (`bench/data/heldout/`) ne suffisent pas pour juger la reconnaissance.
+
+## Résultats du rejeu du 2026-12-16 (LIVE-20.3)
+
+Commit `cfc3ce3`, vrai Qwen3-Omni (Q4_K_M, RTX 6000 Ada), Piper HTTP, formulaire `consultation`,
+5 passes. **22 scénarios réussis sur 30.** Essais manuels M1–M11 : pas encore faits.
+
+| Scénario | Réussis | Constat |
+|---|---|---|
+| `collecte_recap_validation` | 4/5 | passe 1 : `llama-server` a coupé la connexion sans répondre, session close en `incomplet` |
+| `correction_au_recap` | 5/5 | |
+| `epellation` | 0/5 | aucune épellation demandée ; Omni écrit « Nyamien » au lieu de « Gnamien » |
+| `barge_in` | 4/5 | passe 1 : pas d'`interrupted` ; la phrase qui coupe l'agent n'est jamais transcrite (5/5) |
+| `toux` | 4/5 | passe 1 : un `interrupted` |
+| `deconnexion` | 5/5 | |
+
+- **Récitation du lexique :** 5 détectées et retranscrites, dans 3 scénarios différents. Aucun terme
+  non prononcé dans les transcripts. Le rapport ne garde pas le formulaire complet : seuls les
+  champs attendus ont été contrôlés.
+- **Latence :** premier son 2,3 s en médiane après la fin de la phrase. Côté serveur, total p50
+  2 345 ms et p95 4 916 ms (cible p50 : 700 ms), dont 1 687 ms p50 entre le transcript et le texte
+  de l'agent.
+- **Épellation :** un nom propre jugé « confiant » n'est volontairement pas épelé
+  (`lexicon_check`, `orchestrator.py`). Le scénario et cette règle se contredisent : à trancher.
+- **À examiner :** 5 erreurs asyncio « aclose(): asynchronous generator is already running ».
+
+### Second rejeu du 2026-12-16 : relecture des noms
+
+Décision : un nom de patient absent du lexique est relu avec ses lettres, confirmé, et épelé si la
+réponse est « non ». Même montage, 5 passes : **28 scénarios réussis sur 30.** Le scénario
+`epellation` a été réécrit pour suivre ce dialogue (relecture, « non », lettres, « oui », récap).
+
+| Scénario | Réussis | Constat |
+|---|---|---|
+| `epellation` | 4/5 | passe 1 : « Oui, c'est bon » transcrit en lettres (« O, U, I, deux L… ») |
+| `barge_in` | 4/5 | passe 2 : pas d'`interrupted` |
+| les quatre autres | 5/5 | |
+
+- **Corrigé :** « Non » transcrit « Nom du patient » (récitation d'un seul terme) est réécouté sans
+  lexique.
+- **Corrigé :** connexion coupée par `llama-server`. La connexion inactive est jetée après 2 s, et
+  une requête fermée sans réponse est retentée une fois. Aucune coupure pendant ce rejeu.
+- **Latence inchangée :** total serveur p50 2 404 ms, p95 4 171 ms.
+- **Prénom gardé (ajouté après ce rejeu) :** seul le mot épelé est remplacé, « Nyamien Akissi » devient
+  « Gnamien Akissi ». Épellation rejouée 5 fois : 2 réussites, avec le nom complet dans le dossier.
+- **« Oui » après la relecture des lettres (corrigé ensuite) :** dans les 3 autres passes, « Oui, c'est
+  bon » était transcrit « O, U, I, deux L… ». Cette réponse est maintenant écoutée avec la consigne
+  normale, sans lexique ; si le médecin épelle à nouveau, la phrase est réécoutée en mode lettres.
+  Épellation rejouée : 7 passes terminées, 7 réussites, dossier à « Gnamien Akissi ».
+- **Reste :** une 8e passe a été coupée pendant la lecture du récapitulatif par une `AssertionError` de
+  `websockets.legacy` (pong et audio envoyés en même temps), une fois sur tous les rejeux du jour.
+  L'agent pose souvent une autre question juste avant de relire le nom.

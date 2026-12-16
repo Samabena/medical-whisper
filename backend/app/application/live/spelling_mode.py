@@ -16,12 +16,14 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
+from app.application.lexicon.phonetic import similarity
 from app.application.live.confirmation import detect_intent
 from app.application.live.spelling import assemble_spelling, spell_out
 from app.domain.entities import FormDefinition, FormField, FormState
 from app.domain.value_objects import Confidence, FieldType, Language
 
 MAX_ATTEMPTS = 2
+SAME_WORD_MIN = 0.5  # ressemblance minimale pour dire quel mot du nom vient d'être épelé
 
 _EPELABLE = re.compile(
     r"\b(nom|prenom|patronyme|name|medicament|traitement|molecule|dci|drug|medication|"
@@ -93,6 +95,34 @@ def format_spelled(word: str, f: FormField | None) -> str:
     if f is None or not _NOMS_PROPRES.search(_norm(f"{f.name} {f.label}")):
         return word
     return re.sub(r"(^|[\s\-'])(\w)", lambda m: m.group(1) + m.group(2).upper(), word)
+
+
+def is_respelling(text: str) -> bool:
+    """Vrai si la phrase n'est qu'une suite de lettres, sans « oui » ni « non » devant.
+
+    « Il y a » ne compte pas : « a » et « y » sont aussi des mots."""
+    mots = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", text.lower())
+    if not mots or mots[0] in {"oui", "non", "ouais", "yes", "no"}:
+        return False
+    return sum(len(m) == 1 and m not in "aày" for m in mots) >= 2
+
+
+def merge_spelled(ancien: object, epele: str, f: FormField | None) -> str:
+    """Remplace seulement le mot épelé : « Nyamien Akissi » + « Gnamien » → « Gnamien Akissi ».
+
+    Le nom entier est remplacé s'il a été épelé en entier (plusieurs mots, ou tout attaché), ou
+    si aucun mot ne ressemble à ce qui vient d'être épelé : on ne devine pas lequel garder."""
+    if f is None or not _NOMS_PROPRES.search(_norm(f"{f.name} {f.label}")):
+        return epele
+    mots = ancien.split() if isinstance(ancien, str) else []
+    if len(mots) < 2 or len(epele.split()) != 1:
+        return epele
+    scores = [similarity(m, epele) for m in mots]
+    meilleur = max(scores)
+    if meilleur < SAME_WORD_MIN or similarity("".join(mots), epele) >= meilleur:
+        return epele
+    mots[scores.index(meilleur)] = epele
+    return " ".join(mots)
 
 
 # --- Textes prononcés ----------------------------------------------------------------

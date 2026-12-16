@@ -22,11 +22,12 @@ import logging
 import math
 import sys
 import time
+from dataclasses import replace
 from typing import Callable
 
 from app.application.live.audio_buffer import AudioBuffer
 from app.application.live.completion import form_state_to_dict, is_complete
-from app.application.live.confirmation import detect_intent
+from app.application.live.confirmation import detect_intent, detect_value_answer
 from app.application.live.connection import AudioFrame, ClientConnection, Closed, Control
 from app.application.live.context import build_dialogue_context
 from app.application.live.correction import apply_corrections, corrections_to_dicts
@@ -56,6 +57,7 @@ from app.application.live.spelling_mode import (
     build_spell_retry,
     format_spelled,
     is_spellable,
+    merge_spelled,
     spelling_step,
     strip_spell_trigger,
     target_field,
@@ -282,12 +284,18 @@ class RunLiveDialogue:
         def spelling_available() -> bool:
             return self._max_spellings > 0 and int(spelling["n"]) < self._max_spellings
 
-        async def set_stt_spelling(on: bool) -> None:
+        async def set_stt_spelling(on: bool, *, answering: bool = False) -> None:
             if isinstance(agent, SpellingModeSession):
                 try:
-                    await agent.set_spelling_mode(on)
+                    await agent.set_spelling_mode(on, answering=answering)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Consigne d'épellation non transmise : %s", exc)
+
+        async def drop_pending_reply() -> None:
+            """Abandonne la réponse que l'agent prépare, si elle n'a pas commencé à parler :
+            sinon le médecin entend deux questions à la suite."""
+            if not speaking["on"] and isinstance(agent, InterruptibleSession):
+                await agent.interrupt()
 
         async def enter_spelling(
             champ: str, q: PendingQuestion | None, prompt: str | None, final: bool = False
@@ -297,6 +305,7 @@ class RunLiveDialogue:
             session.nb_epellations += 1  # métadonnée par session et par médecin
             self._metric_incr("spellings_started")
             phase["v"] = "epellation"  # le LLM agent se tait : l'orchestrateur pilote
+            await drop_pending_reply()
             await push_context()
             await set_stt_spelling(True)
             await conn.send_json({"type": "spelling", "champ": champ, "etat": "debut"})
@@ -325,14 +334,20 @@ class RunLiveDialogue:
                 await conn.send_json(
                     {"type": "spelling", "champ": st.field, "etat": "relecture", "mot": pas.word}
                 )
+                await set_stt_spelling(True, answering=True)  # « oui » / « non » attendu
                 await say(build_spell_readback(pas.word or "", langue))
                 return False
             if pas.action == "retry":
+                await set_stt_spelling(True)  # de nouveau des lettres
                 await say(build_spell_retry(langue))
                 return False
             questions.discard_field(st.field)
             if pas.action == "accept":
-                valeur = format_spelled(pas.word or "", champs.get(st.field))
+                f = champs.get(st.field)
+                ancien = state.values.get(st.field)
+                valeur = merge_spelled(
+                    ancien.valeur if ancien else None, format_spelled(pas.word or "", f), f
+                )
                 state.values[st.field] = FieldValue(valeur, Confidence.CONFIANT, turns["n"])
                 self._metric_incr("spellings_confirmed")
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
@@ -371,6 +386,8 @@ class RunLiveDialogue:
                     return True
                 q = uncertain_question(form, q.field, langue)  # plafond atteint : question simple
             asking["q"], asking["final"] = q, final
+            if q.kind == "confirmation":
+                await drop_pending_reply()
             self._metric_incr("agent_questions")
             await conn.send_json(
                 {"type": "agent_question", "champ": q.field, "kind": q.kind, "text": q.text}
@@ -389,6 +406,20 @@ class RunLiveDialogue:
             else:
                 questions.add(uncertain_question(form, nom, langue))
 
+        async def refuse_name(nom: str) -> bool:
+            """Nom relu et refusé : incertain, puis épelé. Vrai si l'épellation commence."""
+            fv = state.values.get(nom)
+            if fv is not None:
+                state.values[nom] = replace(fv, confiance=Confidence.INCERTAIN)
+                await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+                await emit_changes()
+            if not spelling_available():
+                questions.add(uncertain_question(form, nom, langue))
+                return False
+            f = champs.get(nom)
+            await enter_spelling(nom, None, build_spell_request(f.label if f else nom, langue))
+            return True
+
         def lexicon_check(nom: str, fv: FieldValue) -> str | None:
             """Valeur confrontée au lexique (LEX-18.2) : « exact », « propose », « inconnu »
             ou None (champ non concerné). Met en file la proposition ou l'épellation."""
@@ -400,6 +431,8 @@ class RunLiveDialogue:
             domaines = [d for d in field_domains(f) if d in _DOMAINES_PHONETIQUES]
             if not domaines:
                 return None
+            if domaines == ["noms"] and self._lexicon.knows_all_words(fv.valeur, domaines):
+                return "exact"  # « Kouassi Yao » : nom et prénom connus
             match = self._lexicon.suggest(fv.valeur, domaines)
             if match is not None and match.exact:
                 return "exact"
@@ -412,25 +445,35 @@ class RunLiveDialogue:
                 ))
                 return "propose"
             # Hors lexique et sans voisin phonétique : épellation, sauf pour un nom propre
-            # dicté avec assurance (les noms forment un ensemble ouvert).
+            # dicté avec assurance (les noms forment un ensemble ouvert) : relu et confirmé.
             if fv.confiance is Confidence.INCERTAIN or domaines != ["noms"]:
                 questions.discard_field(nom)
                 spell_or_ask(nom)
                 return "inconnu"
-            return None
+            # Relu avec ses lettres : « Nyamien » et « Gnamien » s'entendent pareil.
+            questions.discard_field(nom)
+            questions.add(PendingQuestion(
+                key=f"confirmer:{nom}:{fv.valeur.casefold()}",
+                text=build_spell_readback(fv.valeur.strip(), langue),
+                field=nom, kind="confirmation", value=fv.valeur,
+            ))
+            return "confirmer"
 
         def queue_questions(avant: dict) -> None:
             """Champs incertains ou hors lexique → question ; champs confiants → retirées."""
             if not questions.enabled:
                 return
             for nom, fv in state.values.items():
-                change = avant.get(nom) != fv
+                ancien = avant.get(nom)
+                change = ancien is None or (ancien.valeur, ancien.confiance) != (
+                    fv.valeur, fv.confiance
+                )
                 verdict = lexicon_check(nom, fv) if change else None
-                if verdict in ("propose", "inconnu"):
-                    continue
+                if verdict in ("propose", "inconnu", "confirmer") or not change:
+                    continue  # inchangé : sa question en attente reste à poser
                 if fv.confiance is Confidence.CONFIANT:
                     questions.discard_field(nom)
-                elif fv.confiance is Confidence.INCERTAIN and change:
+                else:
                     spell_or_ask(nom)
 
         async def publish_finished(statut: str) -> None:
@@ -691,6 +734,8 @@ class RunLiveDialogue:
                 return
             reporte = False
             question_champ: str | None = None
+            relu: PendingQuestion | None = None  # nom relu, non confirmé par ce tour
+            relu_final, relu_refuse = False, False
             if count_turn:
                 count_user_turn(text)
                 if asking["q"] is not None:  # réponse à la question posée à la pause
@@ -724,6 +769,18 @@ class RunLiveDialogue:
                                     build_spell_request(f.label if f else q.field, langue),
                                 )
                                 return
+                    elif q.kind == "confirmation" and q.field and q.value:
+                        reponse = detect_value_answer(text, langue)
+                        if reponse == "confirme":
+                            self._metric_incr("names_confirmed")
+                            # « Oui, il a 45 ans » : la suite est de la dictée, à extraire.
+                            reporte = len(text.split()) <= 4
+                        else:
+                            relu, relu_final, relu_refuse = q, final, reponse == "infirme"
+                            if relu_refuse:
+                                self._metric_incr("names_refused")
+                                if len(text.split()) <= 3 and await refuse_name(q.field):
+                                    return
                 if not reporte and spelling_available() and wants_to_spell(text, langue):
                     champ = target_field(form, state, text, question_champ)
                     if champ is not None:  # « je vais épeler… » : sous-état épellation
@@ -738,17 +795,33 @@ class RunLiveDialogue:
             if not reporte:
                 debut = time.perf_counter()
                 avant = dict(state.values)
-                state = await self._extractor.update(text, form, state)
+                # « Non, c'est Gnamien » : la réponse à une relecture peut corriger le nom.
+                state = (
+                    await self._extractor.update(text, form, state, allow_overwrite=True)
+                    if relu is not None
+                    else await self._extractor.update(text, form, state)
+                )
                 # Une passe spéculative anticipe le tour à venir (le final le refera).
                 tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
+                # Dernier état publié, et non `avant` : une passe spéculative a pu déjà
+                # remplir le champ, sa question serait alors oubliée.
+                publie_avant = dict(publie)
                 if count_turn:  # spéculatif : source et webhook attendent le tour final
                     await emit_changes()
                 self._metric_observe(
                     "form_state_latency_ms", (time.perf_counter() - debut) * 1000
                 )
                 if count_turn:
-                    queue_questions(avant)
+                    queue_questions(publie_avant)
+                if relu is not None and relu.field:
+                    fv = state.values.get(relu.field)
+                    if fv is not None and fv.valeur == relu.value:  # nom inchangé
+                        if relu_refuse:
+                            if await refuse_name(relu.field):
+                                return
+                        else:  # le médecin a continué sa dictée : redemandé à la fin
+                            questions.defer(relu, final=relu_final)
             if not count_turn:
                 await push_context()  # passe spéculative : jamais de changement de phase
                 return

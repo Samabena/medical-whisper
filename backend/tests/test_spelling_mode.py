@@ -95,10 +95,10 @@ class EspionEpellation:
 
     def __init__(self, inner):
         self._inner = inner
-        self.modes: list[bool] = []
+        self.modes: list[bool | str] = []  # « reponse » = on attend oui / non
 
-    async def set_spelling_mode(self, on: bool) -> None:
-        self.modes.append(on)
+    async def set_spelling_mode(self, on: bool, *, answering: bool = False) -> None:
+        self.modes.append("reponse" if on and answering else on)
 
     def __getattr__(self, nom):
         return getattr(self._inner, nom)
@@ -144,7 +144,7 @@ async def test_scenario_confirme():
     final = next(m for m in conn.sent_json if m["type"] == "final")
     assert final["statut"] == "termine"
     assert final["form"]["nom"] == {"valeur": "Kouassi", "confiance": "confiant"}
-    assert agent.modes == [True, False]  # consigne STT activée puis retirée
+    assert agent.modes == [True, "reponse", False]  # consigne STT activée puis retirée
 
 
 async def test_scenario_refuse_deux_fois_champ_laisse_incertain():
@@ -160,7 +160,7 @@ async def test_scenario_refuse_deux_fois_champ_laisse_incertain():
     etats = [m["state"] for m in conn.sent_json if m["type"] == "form_state"]
     assert etats[-1]["nom"]["confiance"] == "incertain"
     assert any("incertain" in t for t in _agent(conn))
-    assert agent.modes == [True, False]
+    assert agent.modes == [True, "reponse", True, "reponse", False]
 
 
 async def test_je_vais_epeler_avec_les_lettres_dans_la_foulee():

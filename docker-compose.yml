@@ -80,7 +80,7 @@ services:
       migrate: { condition: service_completed_successfully }
     # --proxy-headers : l'IP du client vient de X-Forwarded-For (Caddy, nginx), sinon tous les
     # clients partagent l'IP du proxy et la même limite de débit.
-    command: uvicorn app.interface.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "*"
+    command: uvicorn app.interface.main:app --ws websockets-sansio --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "*"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s

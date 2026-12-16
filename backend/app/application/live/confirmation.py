@@ -57,6 +57,25 @@ def _normaliser(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+_OUI = re.compile(r"^\W*(oui|ouais|yes|yeah|yep|exact|exactement|c'est (ça|ca|bon|correct|exact|juste)|that's (right|correct))\b")
+_NON = re.compile(r"^\W*(non|no|nope)\b")
+_RESERVE = re.compile(r"\b(mais|sauf|but|except)\b")
+
+
+def detect_value_answer(text: str, language: Language) -> Intent:
+    """Réponse à « J'ai noté …, c'est bien ça ? » posée PENDANT la dictée.
+
+    Le médecin peut enchaîner : « oui, et ce n'est pas urgent » confirme malgré le « pas »,
+    et « il vient pour une toux, ce n'est pas urgent » ne répond pas à la question. Le début
+    de la phrase prime donc ; les mots-clés ne servent que pour une réponse courte."""
+    t = _normaliser(text)
+    if _NON.search(t):
+        return "infirme"
+    if _OUI.search(t):  # « oui, mais avec un G » : le nom est à corriger
+        return "infirme" if _RESERVE.search(t) else "confirme"
+    return detect_intent(text, language) if len(t.split()) <= 5 else "autre"
+
+
 def detect_intent(text: str, language: Language) -> Intent:
     """Classe une réplique utilisateur en phase récap : confirme / infirme / autre."""
     t = _normaliser(text)

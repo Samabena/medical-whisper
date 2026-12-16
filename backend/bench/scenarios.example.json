@@ -27,7 +27,7 @@
         {"wait": "awaiting_confirmation", "timeout": 60},
         {"wait": "agent_quiet", "timeout": 60},
         {"say": "correction_age.wav", "texte": "Non, il a cinquante-deux ans."},
-        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "form_state", "timeout": 60},
         {"wait": "agent_quiet", "timeout": 60},
         {"say": "oui_cest_bon.wav"}
       ],
@@ -40,14 +40,26 @@
       "id": "epellation",
       "steps": [
         {"say": "s2_nom_rare.wav", "texte": "La patiente s'appelle Gnamien Akissi, elle a trente ans."},
+        {"wait": "agent_question", "timeout": 40},
+        {"wait": "agent_quiet", "timeout": 40},
+        {"say": "non.wav", "texte": "Non."},
         {"wait": "spelling", "timeout": 40},
         {"wait": "agent_quiet", "timeout": 30},
         {"say": "s2_epellation.wav", "texte": "G… N… A… M… I… E… N (une lettre par seconde environ)"},
-        {"wait": "agent_quiet", "timeout": 40}
+        {"wait": "spelling", "timeout": 40},
+        {"wait": "agent_quiet", "timeout": 40},
+        {"say": "oui_cest_bon.wav"},
+        {"wait": "form_state", "timeout": 40},
+        {"pause_ms": 1500},
+        {"say": "s1_motif.wav"},
+        {"wait": "awaiting_confirmation", "timeout": 60},
+        {"wait": "agent_quiet", "timeout": 60},
+        {"say": "oui_cest_bon.wav"}
       ],
       "expect": {
-        "champs": {"patient_nom": "Gnamien"},
-        "present": ["spelling"]
+        "statut": "termine",
+        "champs": {"patient_nom": "Gnamien Akissi", "patient_age": 30},
+        "present": ["agent_question", "spelling"]
       }
     },
     {

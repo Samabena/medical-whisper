@@ -39,7 +39,7 @@ cd backend && python -m venv .venv && .venv/Scripts/activate
 pip install -e ".[dev]"
 pytest                              # suite de tests (mock STT/TTS/LLM)
 alembic upgrade head                # nécessite DATABASE_URL accessible
-uvicorn app.interface.main:app --reload
+uvicorn app.interface.main:app --ws websockets-sansio --reload
 ```
 ### Front en dev
 ```bash
