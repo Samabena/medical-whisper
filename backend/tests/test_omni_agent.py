@@ -16,6 +16,7 @@ import pytest
 from app.application.forms.prompt_builder import recites_terms
 from app.application.live.connection import AudioFrame
 from app.application.live.orchestrator import RunLiveDialogue
+from app.application.live.spelling_mode import is_respelling
 from app.application.ports.llm import LlmError, LlmUnavailableError
 from app.application.ports.speech_agent import (
     LLM_UNAVAILABLE,
@@ -287,6 +288,33 @@ async def test_epellation_change_la_consigne_et_le_silence():
     await session.set_spelling_mode(False)
     assert vad.sessions[0].silence_ms == 900
     await session.close()
+
+
+@pytest.mark.parametrize(("ecoutes", "attendu"), [
+    (["Oui, c'est bon."], "Oui, c'est bon."),
+    (["Non, K, O, N, E"], "Non, K, O, N, E"),
+    (["G N A M I E N", "G, N, A, deux M"], "G, N, A, deux M"),  # ré-épelé : réécouté en lettres
+])
+async def test_reponse_a_la_relecture_des_lettres(ecoutes, attendu):
+    """LIVE-20.3 : « Oui, c'est bon » devenait « O, U, I, deux L… » et bloquait la session."""
+    omni = FakeOmni(*ecoutes)
+    agent, vad, _ = _agent(omni, terms=lambda mots: ["Kouassi"])
+    session = await agent.open(persona="p", voice="v", language=Language.FR)
+    await session.update_context("état", phase="epellation")
+    await session.set_spelling_mode(True, answering=True)
+    assert vad.sessions[0].silence_ms == 1500  # pauses entre lettres toujours acceptées
+    await session.send_audio(voix(600) + silence(1600))
+    events = await _collecter(session, lambda evs: bool(_user_finals(evs)))
+    assert _user_finals(events) == [attendu] and len(omni.appels) == len(ecoutes)
+    premiere = omni.appels[0][1]
+    assert "lettre par lettre" not in premiere and "Kouassi" not in premiere
+    await session.close()
+
+
+def test_ne_confond_pas_phrase_et_epellation():
+    assert is_respelling("K, O, N, E") and is_respelling("G N A M I E N")
+    for texte in ("Il y a une toux", "Oui, c'est bon", "C'est ça", "Non, K, O, N", ""):
+        assert not is_respelling(texte)
 
 
 async def test_hors_collecte_pas_de_reponse_automatique():

@@ -97,6 +97,16 @@ def format_spelled(word: str, f: FormField | None) -> str:
     return re.sub(r"(^|[\s\-'])(\w)", lambda m: m.group(1) + m.group(2).upper(), word)
 
 
+def is_respelling(text: str) -> bool:
+    """Vrai si la phrase n'est qu'une suite de lettres, sans « oui » ni « non » devant.
+
+    « Il y a » ne compte pas : « a » et « y » sont aussi des mots."""
+    mots = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", text.lower())
+    if not mots or mots[0] in {"oui", "non", "ouais", "yes", "no"}:
+        return False
+    return sum(len(m) == 1 and m not in "aày" for m in mots) >= 2
+
+
 def merge_spelled(ancien: object, epele: str, f: FormField | None) -> str:
     """Remplace seulement le mot épelé : « Nyamien Akissi » + « Gnamien » → « Gnamien Akissi ».
 

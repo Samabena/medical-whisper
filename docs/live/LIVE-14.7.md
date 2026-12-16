@@ -153,7 +153,10 @@ réponse est « non ». Même montage, 5 passes : **28 scénarios réussis sur 3
 - **Latence inchangée :** total serveur p50 2 404 ms, p95 4 171 ms.
 - **Prénom gardé (ajouté après ce rejeu) :** seul le mot épelé est remplacé, « Nyamien Akissi » devient
   « Gnamien Akissi ». Épellation rejouée 5 fois : 2 réussites, avec le nom complet dans le dossier.
-- **Reste :** dans les 3 autres passes, « Oui, c'est bon » après la relecture des lettres est transcrit
-  en lettres (« O, U, I, deux L… ») et la session n'aboutit pas : la consigne « lettres seulement »
-  s'applique encore à cette réponse. L'agent pose souvent une autre question juste avant de relire
-  le nom.
+- **« Oui » après la relecture des lettres (corrigé ensuite) :** dans les 3 autres passes, « Oui, c'est
+  bon » était transcrit « O, U, I, deux L… ». Cette réponse est maintenant écoutée avec la consigne
+  normale, sans lexique ; si le médecin épelle à nouveau, la phrase est réécoutée en mode lettres.
+  Épellation rejouée : 7 passes terminées, 7 réussites, dossier à « Gnamien Akissi ».
+- **Reste :** une 8e passe a été coupée pendant la lecture du récapitulatif par une `AssertionError` de
+  `websockets.legacy` (pong et audio envoyés en même temps), une fois sur tous les rejeux du jour.
+  L'agent pose souvent une autre question juste avant de relire le nom.

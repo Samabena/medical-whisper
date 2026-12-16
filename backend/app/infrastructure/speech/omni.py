@@ -32,6 +32,7 @@ from app.application.forms.prompt_builder import (
     is_only_form_term,
     recites_terms,
 )
+from app.application.live.spelling_mode import is_respelling
 from app.application.ports.llm import LlmError, LlmUnavailableError
 from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint, Transcript
 from app.application.ports.stt import SttEndpoint, SttEvent, SttFinal, UtteranceTranscriberPort
@@ -90,6 +91,7 @@ class OmniSttSession:
         self._form_terms = list(form_terms)  # ceux du formulaire seulement (libellés, choix)
         self._plain_prompt = plain_prompt  # même consigne, sans la liste
         self._spelling = False
+        self._answering = False  # épellation relue : on attend « oui » ou « non »
         self._silence_ms = silence_ms
         self._spelling_silence_ms = spelling_silence_ms
         self._resampler = Resampler(input_rate)
@@ -104,9 +106,12 @@ class OmniSttSession:
     def _consigne(self) -> str:
         return self._spelling_prompt if self._spelling else self._prompt
 
-    async def set_spelling_mode(self, on: bool) -> None:
-        """Épellation : consigne « lettres seulement » et pauses plus longues entre lettres."""
-        self._spelling = on
+    async def set_spelling_mode(self, on: bool, *, answering: bool = False) -> None:
+        """Épellation : consigne « lettres seulement » et pauses plus longues entre lettres.
+
+        `answering` : écoute normale de la réponse à la relecture, pauses longues gardées (le
+        médecin peut épeler à nouveau)."""
+        self._spelling, self._answering = on, on and answering
         self._vad.set_silence_ms(self._spelling_silence_ms if on else self._silence_ms)
         self._annuler_spec()  # une spéculation lancée avec l'autre consigne ne vaut plus
 
@@ -167,6 +172,12 @@ class OmniSttSession:
             self._spec = None
 
     async def _transcrire(self, audio: bytes) -> str:
+        if self._answering and self._plain_prompt:
+            texte = await self._transcriber.transcribe(audio, prompt=self._plain_prompt)
+            if not is_respelling(texte):
+                return texte
+            # Le médecin épelle à nouveau sans dire « non » : la consigne des lettres est plus sûre.
+            return await self._transcriber.transcribe(audio, prompt=self._spelling_prompt)
         consigne = self._consigne()
         texte = await self._transcriber.transcribe(audio, prompt=consigne)
         if consigne != self._prompt or not self._plain_prompt:

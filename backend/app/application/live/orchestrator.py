@@ -284,10 +284,10 @@ class RunLiveDialogue:
         def spelling_available() -> bool:
             return self._max_spellings > 0 and int(spelling["n"]) < self._max_spellings
 
-        async def set_stt_spelling(on: bool) -> None:
+        async def set_stt_spelling(on: bool, *, answering: bool = False) -> None:
             if isinstance(agent, SpellingModeSession):
                 try:
-                    await agent.set_spelling_mode(on)
+                    await agent.set_spelling_mode(on, answering=answering)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Consigne d'épellation non transmise : %s", exc)
 
@@ -334,9 +334,11 @@ class RunLiveDialogue:
                 await conn.send_json(
                     {"type": "spelling", "champ": st.field, "etat": "relecture", "mot": pas.word}
                 )
+                await set_stt_spelling(True, answering=True)  # « oui » / « non » attendu
                 await say(build_spell_readback(pas.word or "", langue))
                 return False
             if pas.action == "retry":
+                await set_stt_spelling(True)  # de nouveau des lettres
                 await say(build_spell_retry(langue))
                 return False
             questions.discard_field(st.field)
