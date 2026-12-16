@@ -14,20 +14,17 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import aclosing
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 import httpx
 
 from app.application.ports.llm import LlmError, LlmUnavailableError
+from app.infrastructure.llm.warm_transport import WarmTransport
 
 logger = logging.getLogger(__name__)
 
 Message = dict[str, Any]
 
-# llama-server ferme une connexion inactive au bout de 5 s, le délai par défaut de httpx : une
-# requête envoyée à ce moment-là échouait et la session était perdue (LIVE-20.3). On jette donc
-# la connexion avant lui.
-KEEPALIVE_S = 2.0
 
 
 class OpenAICompatClient:
@@ -46,15 +43,20 @@ class OpenAICompatClient:
         self.base_url = base_url.rstrip("/")
         self.model = model
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        # Durée de vie des connexions et entretien pendant les sessions : `warm_transport.py`.
+        self._warm = None if transport is not None else WarmTransport()
         self._http = httpx.AsyncClient(
             base_url=self.base_url,
             headers=headers,
             timeout=httpx.Timeout(timeout_s, connect=connect_timeout_s),
-            limits=httpx.Limits(
-                max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S
-            ),
-            transport=transport,
+            transport=transport or self._warm,
         )
+
+    def keep_warm(self) -> Callable[[], None]:
+        """Garde les connexions ouvertes (une session commence) ; rend de quoi arrêter."""
+        if self._warm is None:
+            return lambda: None
+        return self._warm.hold(lambda: self._http.build_request("GET", "/models"))
 
     async def _post(self, payload: dict[str, Any], *, stream: bool = False) -> httpx.Response:
         """POST `/chat/completions`, retenté UNE fois si le serveur ferme sans répondre.

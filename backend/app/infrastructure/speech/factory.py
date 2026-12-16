@@ -104,6 +104,7 @@ def _build_omni(settings: Settings) -> SpeechAgentPort:
         silence_ms=settings.vad_silence_ms,
         spelling_silence_ms=settings.vad_spelling_silence_ms,
         terms=terms,
+        keep_warm=client.keep_warm,
         fillers=tuple(settings.fillers),
         filler_delay_ms=settings.filler_delay_ms,
         turn_hold_ms=settings.turn_hold_ms,
