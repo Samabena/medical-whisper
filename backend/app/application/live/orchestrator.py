@@ -57,6 +57,7 @@ from app.application.live.spelling_mode import (
     build_spell_retry,
     format_spelled,
     is_spellable,
+    merge_spelled,
     spelling_step,
     strip_spell_trigger,
     target_field,
@@ -340,7 +341,11 @@ class RunLiveDialogue:
                 return False
             questions.discard_field(st.field)
             if pas.action == "accept":
-                valeur = format_spelled(pas.word or "", champs.get(st.field))
+                f = champs.get(st.field)
+                ancien = state.values.get(st.field)
+                valeur = merge_spelled(
+                    ancien.valeur if ancien else None, format_spelled(pas.word or "", f), f
+                )
                 state.values[st.field] = FieldValue(valeur, Confidence.CONFIANT, turns["n"])
                 self._metric_incr("spellings_confirmed")
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})

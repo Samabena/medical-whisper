@@ -151,6 +151,9 @@ réponse est « non ». Même montage, 5 passes : **28 scénarios réussis sur 3
 - **Corrigé :** connexion coupée par `llama-server`. La connexion inactive est jetée après 2 s, et
   une requête fermée sans réponse est retentée une fois. Aucune coupure pendant ce rejeu.
 - **Latence inchangée :** total serveur p50 2 404 ms, p95 4 171 ms.
-- **Reste :** le nom épelé remplace toute la valeur, donc « Nyamien Akissi » devient « Gnamien » et
-  le prénom est perdu ; la consigne « lettres seulement » s'applique aussi au « oui » qui suit la
-  relecture ; l'agent pose souvent une autre question juste avant de relire le nom.
+- **Prénom gardé (ajouté après ce rejeu) :** seul le mot épelé est remplacé, « Nyamien Akissi » devient
+  « Gnamien Akissi ». Épellation rejouée 5 fois : 2 réussites, avec le nom complet dans le dossier.
+- **Reste :** dans les 3 autres passes, « Oui, c'est bon » après la relecture des lettres est transcrit
+  en lettres (« O, U, I, deux L… ») et la session n'aboutit pas : la consigne « lettres seulement »
+  s'applique encore à cette réponse. L'agent pose souvent une autre question juste avant de relire
+  le nom.

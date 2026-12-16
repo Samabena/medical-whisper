@@ -11,6 +11,7 @@ from app.application.lexicon.phonetic import PhoneticIndex
 from app.application.live.confirmation import detect_value_answer
 from app.application.live.connection import Control
 from app.application.live.orchestrator import RunLiveDialogue
+from app.application.live.spelling_mode import merge_spelled
 from app.domain.entities import FieldValue, FormDefinition, FormField, LiveSession
 from app.domain.value_objects import Confidence, FieldType, Language
 from app.infrastructure.results.memory_store import InMemorySessionResultStore
@@ -77,7 +78,8 @@ async def test_non_lance_l_epellation():
                            "elle a 30 ans", "oui c'est bon")
     assert [m["etat"] for m in _de(msgs, "spelling")] == ["debut", "relecture", "confirme"]
     assert len(_de(msgs, "agent_question")) == 1  # le nom épelé n'est pas redemandé
-    assert _de(msgs, "final")[0]["form"]["nom"]["valeur"] == "Gnamien"
+    # Seul le mot épelé change : le prénom reste dans le dossier.
+    assert _de(msgs, "final")[0]["form"]["nom"]["valeur"] == "Gnamien Akissi"
 
 
 async def test_non_long_sans_nouveau_nom_lance_l_epellation():
@@ -108,6 +110,26 @@ async def test_question_ignoree_redemandee_avant_le_recap():
 async def test_refus_sans_epellation_possible_laisse_incertain():
     msgs, _ = await _jouer("elle s'appelle Nyamien Akissi", "non", max_spellings=0)
     assert _nom(msgs)["confiance"] == "incertain" and not _de(msgs, "spelling")
+
+
+@pytest.mark.parametrize(("ancien", "epele", "attendu"), [
+    ("Nyamien Akissi", "Gnamien", "Gnamien Akissi"),
+    ("Gnamien Akisi", "Akissi", "Gnamien Akissi"),
+    ("Nyamien Akissi Marie", "Gnamien", "Gnamien Akissi Marie"),
+    ("Nyamien Akissi", "Gnamien Akissi", "Gnamien Akissi"),  # épelé en entier
+    ("Nyamien Akissi", "Gnamienakissi", "Gnamienakissi"),  # en entier, sans « espace »
+    ("Nyamien Akissi", "Dupont", "Dupont"),  # ne ressemble à rien : on ne devine pas
+    ("Nyamien", "Gnamien", "Gnamien"),
+    (None, "Gnamien", "Gnamien"),
+])
+def test_seul_le_mot_epele_est_remplace(ancien, epele, attendu):
+    nom = FormField("nom", "Nom du patient", FieldType.STRING)
+    assert merge_spelled(ancien, epele, nom) == attendu
+
+
+def test_un_medicament_epele_est_remplace_en_entier():
+    f = FormField("medicament", "Médicament prescrit", FieldType.STRING)
+    assert merge_spelled("amoxyciline 1g", "amoxicilline", f) == "amoxicilline"
 
 
 @pytest.mark.parametrize("nom", ["Kouassi", "Kouassi Yao"])

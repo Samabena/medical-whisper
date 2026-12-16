@@ -58,7 +58,7 @@
       ],
       "expect": {
         "statut": "termine",
-        "champs": {"patient_nom": "Gnamien", "patient_age": 30},
+        "champs": {"patient_nom": "Gnamien Akissi", "patient_age": 30},
         "present": ["agent_question", "spelling"]
       }
     },
