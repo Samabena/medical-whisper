@@ -51,7 +51,7 @@ cd backend
 .venv\Scripts\python.exe scripts\seed_dev.py     # imprime la CLÉ API à coller
 
 # 2) Backend (API + WebSocket live)
-.venv\Scripts\python.exe -m uvicorn app.interface.main:app --reload --port 8000
+.venv\Scripts\python.exe -m uvicorn app.interface.main:app --ws websockets-sansio --reload --port 8000
 
 # 3) Frontend (console de test)
 cd frontend

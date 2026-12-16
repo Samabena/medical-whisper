@@ -19,4 +19,6 @@ COPY migrations ./migrations
 EXPOSE 8000
 
 # Surchargé par docker-compose (uvicorn / alembic upgrade head).
-CMD ["uvicorn", "app.interface.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# --ws websockets-sansio : l'implémentation par défaut coupe la session quand un pong et de
+# l'audio partent en même temps vers un client lent (tests/test_ws_server.py).
+CMD ["uvicorn", "app.interface.main:app", "--ws", "websockets-sansio", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
