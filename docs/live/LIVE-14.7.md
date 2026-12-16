@@ -180,5 +180,7 @@ Commit `e96335a`, 6 scénarios, 5 passes : **28 réussis sur 30**, aucune coupur
   260 ms, « non » 320 ms.
 - Le scénario `barge_in` pouvait parler avant la réponse de l'agent : il l'attend maintenant, et exige
   `interrupted` après sa phrase. Les scores d'avant (3/5, 4/5) ne sont donc pas comparables.
-- **Non vérifié :** que la phrase qui coupe l'agent est bien transcrite (le scénario se ferme avant),
-  et l'écho sans casque (M5, M6), plus exposé qu'avant.
+- **Phrase qui coupe l'agent :** scénario allongé et rejoué 10 fois : 10 coupures, 10 phrases
+  transcrites, 10 réponses de l'agent. La fin est mal transcrite à chaque fois (« ce n'est pas A A »
+  au lieu de « ce n'est pas ça ») ; cause inconnue, à réécouter.
+- **Non vérifié :** l'écho sans casque (M5, M6), plus exposé qu'avant.
