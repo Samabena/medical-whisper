@@ -63,7 +63,8 @@ class SessionEventsPort(Protocol):
         corrections: list[dict],
         sandbox: bool = False,  # API-24.3 : "sandbox": true dans le corps
     ) -> None:
-        """Fin de session : « termine » → session.completed, sinon session.incomplete."""
+        """Fin de session : « termine » → session.completed, sinon (« non_valide »,
+        « incomplet ») session.incomplete."""
         ...
 
 

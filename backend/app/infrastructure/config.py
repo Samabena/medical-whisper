@@ -194,8 +194,8 @@ class Settings(BaseSettings):
     # Rétention courte du formulaire final (donnée de santé) avant purge.
     result_retention_seconds: int = 600
     # Garde-fou anti-boucle : nombre max de tours de parole avant clôture forcée
-    # (« incomplet » en phase collecte ; « termine » en phase récap, les données étant
-    # complètes). Relevé à 20 : la conversation continue après complétion pour le
+    # (« incomplet » en phase collecte ; « non_valide » en phase récap : données
+    # complètes, jamais validées). Relevé à 20 : la conversation continue après complétion pour le
     # récapitulatif + la validation vocale.
     max_user_turns: int = 20
     # Questions de l'agent posées aux pauses (champ incertain, épellation…), une à la fois,

@@ -77,6 +77,7 @@ curl https://api.voice-to-form/v1/integration/sessions/$SID/result -H "X-API-Key
 | `statut` (résultat) | Sens |
 |---------------------|------|
 | `termine` | Champs requis complétés **et validés vocalement** par l'utilisateur (récapitulatif + « oui c'est bon ») |
+| `non_valide` | Champs requis complétés, mais session finie pendant le récapitulatif, sans validation : à relire |
 | `incomplet` | Clôture après trop de tours pendant la collecte (champs requis à vérifier) |
 
 | Code | Sens |

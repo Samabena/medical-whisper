@@ -218,7 +218,7 @@ class RunLiveDialogue:
         turn_lock = asyncio.Lock()
         seq = {"n": 0}  # numéro croissant des form.updated de la session
         turns = {"n": 0}
-        flags = {"completed": False, "finalized": False}
+        flags = {"finalized": False}
         done = asyncio.Event()
         # Phase du dialogue : « collecte » puis « recap » (récapitulatif + confirmation).
         phase = {"v": "collecte"}
@@ -572,13 +572,15 @@ class RunLiveDialogue:
             if flags["finalized"]:
                 return
             flags["finalized"] = True
-            flags["completed"] = statut == "termine"
+            session.statut = {
+                "termine": SessionStatus.COMPLETED, "non_valide": SessionStatus.UNVALIDATED,
+            }.get(statut, SessionStatus.CLOSED)
             self._metric_incr(
                 "sessions_completed" if statut == "termine" else "sessions_incomplete"
             )
             alertes = reconcile(annoncees, await check_alerts()) if self._coherence else []
             await self._finaliser(conn, state, session, statut, corrections, alertes)
-            audio.clear()  # le formulaire est validé : plus rien à réécouter
+            audio.clear()  # session finalisée : plus rien à réécouter
             await publish_finished(statut)
 
         async def say(text: str) -> None:
@@ -730,8 +732,8 @@ class RunLiveDialogue:
                 count_user_turn(text)
                 await process_recap_turn(text)
                 if not done.is_set() and turns["n"] >= self._max_turns:
-                    # Plafond atteint APRÈS complétion : les données sont là → « termine ».
-                    await finaliser("termine")
+                    # Plafond atteint APRÈS complétion : les données sont là, sans validation.
+                    await finaliser("non_valide")
                     done.set()
                 return
             if phase["v"] == "epellation":
@@ -1089,19 +1091,21 @@ class RunLiveDialogue:
                     t.cancel()
             await asyncio.gather(*taches, return_exceptions=True)
             # Finalisation de secours : `stop`/déconnexion PENDANT le récap — le
-            # formulaire est complet, on sauvegarde en « termine » plutôt que de perdre
-            # les données (le `final` peut échouer si la connexion est déjà fermée).
+            # formulaire est complet, on le garde, mais en « non_valide » : le médecin n'a
+            # pas dit « c'est bon », il ne doit jamais passer pour un dossier validé.
             if phase["v"] == "recap" and not flags["finalized"]:
                 try:
-                    await finaliser("termine")
+                    await finaliser("non_valide")
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("Finalisation de secours : envoi final impossible (%s)", exc)
+                    logger.warning("Finalisation de secours impossible (%s)", exc)
             if not flags["finalized"]:
                 # Arrêt ou déconnexion en collecte : la plateforme est prévenue (incomplet).
                 await publish_finished("incomplet")
             transcript.clear()  # donnée de santé : rien ne survit à la session
             audio.clear()
-            await self._cloturer(conn, agent, session, flags["completed"])
+            if not flags["finalized"]:
+                session.statut = SessionStatus.CLOSED
+            await self._cloturer(conn, agent, session)
 
     async def _finaliser(
         self,
@@ -1119,12 +1123,15 @@ class RunLiveDialogue:
             session.id,
             {"statut": statut, "formulaire": payload, "corrections": liste, "alerts": alertes},
         )
-        await conn.send_json(
-            {"type": "final", "statut": statut, "form": payload, "corrections": liste,
-             "alerts": alertes}
-        )
+        try:
+            await conn.send_json(
+                {"type": "final", "statut": statut, "form": payload, "corrections": liste,
+                 "alerts": alertes}
+            )
+        except Exception as exc:  # noqa: BLE001 — connexion déjà perdue : le webhook doit partir
+            logger.warning("Message final non remis : %s", type(exc).__name__)
 
-    async def _cloturer(self, conn, agent, session: LiveSession, completed: bool) -> None:
+    async def _cloturer(self, conn, agent, session: LiveSession) -> None:
         try:
             await agent.close()
         except Exception as exc:  # noqa: BLE001
@@ -1133,7 +1140,6 @@ class RunLiveDialogue:
             await conn.close()
         except Exception as exc:  # noqa: BLE001
             logger.debug("Fermeture connexion : %s", exc)
-        session.statut = SessionStatus.COMPLETED if completed else SessionStatus.CLOSED
         try:
             await self._sessions.update(session)
         except Exception as exc:  # noqa: BLE001

@@ -235,7 +235,8 @@ export function DemoPage() {
     : discreet && !speaking ? `${ASSISTANTE} reste discrète`
     : speaking ? `${ASSISTANTE} parle` : thinking ? `${ASSISTANTE} réfléchit…` : `${ASSISTANTE} vous écoute`;
   const etatLigne = status === "done"
-    ? finalStatut === "termine" ? "Le dossier est validé. La plateforme peut le récupérer." : "Le dossier est resté incomplet."
+    ? finalStatut === "termine" ? "Le dossier est validé. La plateforme peut le récupérer."
+    : finalStatut === "non_valide" ? "Le dossier est complet, mais il n'a pas été validé : à relire." : "Le dossier est resté incomplet."
     : discreet
     ? "Parlez avec votre patient : je note en silence et je reprends au récapitulatif."
     : speaking
@@ -331,7 +332,7 @@ export function DemoPage() {
         {running ? (
           <span className="dj-pill dj-pill-rec"><span className="dot" />En direct · {clock(elapsed)}</span>
         ) : (
-          <span className="dj-pill dj-pill-ok">{finalStatut === "termine" ? "Dossier validé" : `Session terminée${finalStatut ? ` (${finalStatut})` : ""}`}</span>
+          <span className="dj-pill dj-pill-ok">{finalStatut === "termine" ? "Dossier validé" : finalStatut === "non_valide" ? "Dossier à relire" : `Session terminée${finalStatut ? ` (${finalStatut})` : ""}`}</span>
         )}
         <div className="dj-row" style={{ marginLeft: "auto" }}>
           {running ? (

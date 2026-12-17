@@ -227,7 +227,7 @@ def questionnaire_response(
         "id": session.id,
         "identifier": {"system": f"{_base(base_url)}/fhir/sessions", "value": session.id},
         "questionnaire": f"{questionnaire_url(base_url, form.form_id)}|{form.version}",
-        # « termine » = validé à la voix par le médecin ; sinon dossier enregistré incomplet.
+        # « termine » = validé à la voix par le médecin ; sinon dossier incomplet ou non validé.
         "status": "completed" if result.get("statut") == "termine" else "in-progress",
         "authored": _instant(authored or session.cree_a),
     }

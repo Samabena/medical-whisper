@@ -159,7 +159,7 @@ Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à 
 | `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
 
 - `status` : `completed` si le statut Djeli est `termine`, `in-progress` sinon. Une coupure pendant
-  le récapitulatif donne aussi `termine` : faites relire le dossier avant de l'enregistrer.
+  le récapitulatif donne `non_valide` : faites relire le dossier avant de l'enregistrer.
 - Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
   `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`).
 - Une valeur qui ne se convertit pas au type attendu (« début mai 1982 » pour une date) n'a pas
@@ -276,8 +276,8 @@ l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
 
 | Événement | Quand | Mode |
 |-----------|-------|------|
-| `session.completed` | formulaire validé vocalement, ou connexion coupée pendant le récapitulatif | léger / complet |
-| `session.incomplete` | limite de tours, arrêt, déconnexion, LLM indisponible | léger / complet |
+| `session.completed` | formulaire validé vocalement | léger / complet |
+| `session.incomplete` | limite de tours, arrêt, déconnexion (`non_valide` si pendant le récapitulatif), LLM indisponible | léger / complet |
 | `form.updated` | champs remplis pendant la dictée (`data.seq` croissant) | complet uniquement |
 | `webhook.test` | bouton « Envoyer un test » | — |
 

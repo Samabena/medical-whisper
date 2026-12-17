@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from app.application.live.connection import Control
+from app.application.live.connection import Closed, Control
 from app.application.live.orchestrator import RunLiveDialogue
 from app.application.webhooks.publisher import WebhookPublisher
 from app.domain.entities import FormDefinition, FormField, LiveSession, WebhookEndpoint
@@ -146,3 +146,32 @@ async def test_webhook_en_echec_ne_casse_pas_le_dialogue():
         [Control({"type": "end_turn"}), Control({"type": "end_turn"})], EnPanne(),
     )
     assert next(m for m in conn.sent_json if m["type"] == "final")["statut"] == "termine"
+
+
+async def test_deconnexion_en_recap_publie_non_valide():
+    """Connexion déjà perdue : le message `final` ne part pas, mais la plateforme est prévenue."""
+
+    class Coupee(FakeConnection):
+        async def send_json(self, msg):
+            if msg["type"] == "final":
+                raise RuntimeError("websocket fermé")
+            await super().send_json(msg)
+
+    espion = EvenementsEspion()
+    session = LiveSession(account_id=1, form_id="c")
+    sessions, results = InMemorySessionRepo(), InMemorySessionResultStore()
+    await sessions.add(session)
+    agent = await StubSpeechAgent(script=[]).open(persona="p", voice="v", language=Language.FR)
+    conn = Coupee([Control({"type": "user_text", "text": "Le patient s'appelle Martin"}), Closed()])
+    uc = RunLiveDialogue(FakeExtractor(), results, sessions, events=espion)
+    await asyncio.wait_for(uc.execute(conn, agent, _form(), session), timeout=5)
+
+    assert (await results.get(session.id))["statut"] == "non_valide"
+    assert [s for s, _ in espion.fins] == ["non_valide"]
+
+
+async def test_non_valide_part_en_session_incomplete():
+    pub, queue, _ = await _publisher()
+    await pub.session_finished("s1", 1, "c", "non_valide", {}, [])
+    (corps,) = await _corps(queue)
+    assert corps["type"] == "session.incomplete" and corps["statut"] == "non_valide"

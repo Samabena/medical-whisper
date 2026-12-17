@@ -205,11 +205,11 @@ const dossier = await djeli.getResult(session.session_id);
 | Situation | `statut` | Dossier récupérable |
 |---|---|---|
 | Le médecin valide le récapitulatif | `termine` | oui |
-| Connexion coupée ou arrêt **pendant le récapitulatif** | `termine` | oui |
-| Trop de tours de parole, ou modèle indisponible | `incomplet` | oui |
+| Connexion coupée, arrêt ou trop de tours de parole **pendant le récapitulatif** | `non_valide` | oui |
+| Trop de tours de parole avant le récapitulatif, ou modèle indisponible | `incomplet` | oui |
 | Arrêt ou coupure avant le récapitulatif | `incomplet`, par webhook seulement | non (404) |
 
-> **`termine` ne prouve pas la validation.** Si la connexion tombe pendant le récapitulatif, le formulaire complet est gardé avec ce statut, sans le « c'est bon » du médecin. Faites toujours relire le dossier dans votre interface avant de l'enregistrer.
+> **`non_valide` : tous les champs requis sont remplis, mais le médecin n'a pas dit « c'est bon ».** Faites relire ce dossier dans votre interface avant de l'enregistrer. Seul `termine` indique une validation à la voix.
 
 ### Lire chaque champ
 
@@ -222,7 +222,7 @@ Un webhook vous prévient dès la fin de la session, sans interroger l'API. L'é
 | Événement | Quand |
 |---|---|
 | `session.completed` | Session finie avec le statut `termine` |
-| `session.incomplete` | Session finie avec le statut `incomplet` |
+| `session.incomplete` | Session finie avec le statut `incomplet` ou `non_valide` |
 | `form.updated` | Champs remplis pendant la session (mode complet seulement) |
 | `webhook.test` | Test lancé depuis le portail |
 
@@ -395,7 +395,7 @@ curl -s "https://VOTRE-DJELI/v1/integration/sessions/$SESSION_ID/result?format=f
 ```
 
 - Le dossier devient un `QuestionnaireResponse`. Le formulaire est disponible en `Questionnaire` avec `GET /v1/integration/forms/{form_id}?format=fhir`.
-- `status` vaut `completed` quand le statut Djeli est `termine`, avec la même réserve : ce n'est pas une preuve de validation.
+- `status` vaut `completed` quand le statut Djeli est `termine`, et `in-progress` sinon (`non_valide` compris).
 - `subject` est absent : rattachez vous-même la réponse au bon patient.
 - Chargez une fois `GET /v1/fhir/structure-definitions` dans votre serveur FHIR, sinon il peut refuser nos extensions.
 - Un item marqué `valeur-non-convertie` contient le texte dicté dans une extension, par exemple « début mai » pour une date. **Affichez-le à relire**, sinon l'information passerait inaperçue.
