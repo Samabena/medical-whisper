@@ -22,7 +22,8 @@ Docker Compose · Caddy (TLS).
 | `ARCHITECTURE.md` | Couches clean archi, flux jeton éphémère, sécurité, conformité santé |
 | `BACKLOG.md` | EPICs 0–11 (tous implémentés) |
 | `RUNBOOK.md` | Exploitation : dev/voice/prod (CPU), migrations, sauvegarde, dépannage |
-| `sdk/README.md` | SDK Python/TS + intégration cliente |
+| `frontend/src/docs/integration.md` | Guide d'intégration, affiché sur la page publique `/docs` |
+| `sdk/README.md` | SDK Python/TS, points avancés |
 
 ## Démarrage rapide (dev, sans GPU)
 ```bash
@@ -42,7 +43,7 @@ cd backend && python -m venv .venv && .venv/Scripts/activate && pip install -e "
 ## Intégration cliente en < 30 min
 
 Modèle **server-to-server + jeton éphémère** : la clé API reste sur le backend client ;
-son frontend ouvre le WebSocket avec un jeton court. (Détails et SDK : `sdk/README.md`.)
+son frontend ouvre le WebSocket avec un jeton court. (Guide complet : page `/docs` ; SDK : `sdk/README.md`.)
 
 ### 1 — Côté plateforme : créer un compte + une clé (admin)
 Via le portail admin (`/`) ou l'API : créer le compte (langue en/fr), générer une **clé API**

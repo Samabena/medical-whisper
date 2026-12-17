@@ -5,7 +5,7 @@
 .djp-body { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 18px; max-width: 1100px; width: 100%; box-sizing: border-box; }
 .djp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .djp-stat { background: var(--papier); border: 1px solid var(--trait); border-radius: 16px; padding: 16px; }
-.djp-stat .n { font-family: "Bricolage Grotesque", sans-serif; font-size: 30px; font-weight: 700; }
+.djp-stat .n { font-family: var(--police-titre); font-size: 30px; font-weight: 700; }
 .djp-stat .l { font-size: 13px; color: var(--doux); }
 .djp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .djp-table th { text-align: left; font-size: 12px; color: var(--doux); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--trait); }

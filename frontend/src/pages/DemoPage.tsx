@@ -1,5 +1,6 @@
 // UI-20.4 — Console de démo (design lab « Djeli »). Elle passe par l'API d'intégration publique
 // (clé API → session → jeton éphémère → WebSocket), exactement comme une plateforme cliente.
+// Console unique : /console y redirige (l'ancienne page de test a été retirée).
 // UI-20.5 — Démo sans micro : un enregistrement peut être rejoué dans la session.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { integrationApi, type SessionMode } from "../api/client";
@@ -7,6 +8,8 @@ import type { FieldDef } from "../api/types";
 import { CONSENT_TEXT_FR, consentementOral } from "../consent";
 import { startLive, type CoherenceAlert, type FormStateMap, type LiveSession, type TurnMetrics, type FieldSource } from "../live/liveClient";
 import { decodeTo16k, streamPcm } from "../demo/replayFile";
+import { AdminLink, Logo } from "../components/Brand";
+import { useToast } from "../components/Toast";
 import "../demo/demo.css";
 
 /** Nom de l'assistante affiché pendant la démo (persona provisoire, voix en cours de création). */
@@ -24,16 +27,6 @@ interface Turn { who: "user" | "agent"; text: string; at: number }
 
 const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 const shown = (v: unknown) => (v == null || v === "" ? null : Array.isArray(v) ? v.join(", ") : String(v));
-
-function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 34 34" aria-hidden="true">
-      <circle cx="17" cy="17" r="16" fill="#0E4F4C" />
-      <path d="M10 17a7 7 0 0 1 14 0M13 17a4 4 0 0 1 8 0" fill="none" stroke="#F6F1E8" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="17" cy="17" r="1.8" fill="#E07A4F" />
-    </svg>
-  );
-}
 
 function Bars() {
   const h = [8, 18, 26, 14, 22, 10];
@@ -76,6 +69,9 @@ export function DemoPage() {
   const [replayProgress, setReplayProgress] = useState<number | null>(null);
   const [now, setNow] = useState(0);
   const [latences, setLatences] = useState<TurnMetrics[]>([]);
+  // Détection de parole : côté serveur (Omni) ou dans le navigateur ; null = pas encore annoncée.
+  const [serverVad, setServerVad] = useState<boolean | null>(null);
+  const toast = useToast();
 
   const sessionRef = useRef<LiveSession | null>(null);
   const startRef = useRef(0);
@@ -129,7 +125,7 @@ export function DemoPage() {
     setError(null);
     setStatus("connecting");
     setTurns([]); setPartial(""); setState({}); setFilledAt({}); setAlerts([]);
-    setRecap(null); setFinalStatut(null); setLatences([]); setDiscreet(false); discreetRef.current = false; setSources({}); setThinking(false); setSpeaking(false); setElapsed(0);
+    setRecap(null); setFinalStatut(null); setLatences([]); setServerVad(null); setDiscreet(false); discreetRef.current = false; setSources({}); setThinking(false); setSpeaking(false); setElapsed(0);
     try {
       const info = await integrationApi.createSession(apiKey.trim(), formId, mode,
         mode === "ambiant" ? consentementOral() : undefined);
@@ -157,6 +153,10 @@ export function DemoPage() {
               if (!discreetRef.current) setThinking(true);
               setTurns((prev) => [...prev, { who: "user", text, at: t() }]);
             }
+          },
+          onSessionConfig: (c) => setServerVad(c.serverVad),
+          onReplay: (_champ, disponible) => {
+            if (!disponible) toast("info", "Pas d'audio pour ce passage : il a été tapé au clavier ou n'est plus en mémoire.");
           },
           onFormState,
           onAwaitingConfirmation: (r) => { setStatus("confirming"); setRecap(r || "Récapitulatif prêt."); },
@@ -253,6 +253,8 @@ export function DemoPage() {
         <header className="dj-header">
           <span className="dj-brand"><Logo /> djeli</span>
           <span className="dj-pill dj-pill-neutral" style={{ marginLeft: "auto" }}>{donneesReelles ? "Instance de production" : "Démo · données fictives uniquement"}</span>
+          <a className="dj-btn dj-btn-ghost" href="/docs">Documentation</a>
+          <AdminLink />
         </header>
         <div className="dj-setup">
           <div className="dj-setup-card">
@@ -310,7 +312,7 @@ export function DemoPage() {
               </button>
               <input ref={fileInput} type="file" accept="audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void startWithFile(f); }} />
             </div>
-            {error && <p role="alert" className="dj-note" style={{ color: "#7A3518" }}>{error}</p>}
+            {error && <p role="alert" className="dj-note" style={{ color: "var(--laterite-texte)" }}>{error}</p>}
             <p className="dj-note">Utilisez un casque ou des haut-parleurs avec annulation d'écho. Aucune donnée de santé réelle : l'instance de démonstration n'est pas hébergée en Afrique de l'Ouest.</p>
           </div>
         </div>
@@ -338,10 +340,16 @@ export function DemoPage() {
               <button type="button" className="dj-btn dj-btn-ghost" aria-pressed={discreet} onClick={() => sessionRef.current?.setDiscreet(!discreet)} title="L'assistante se tait pendant que vous parlez au patient">
                 {discreet ? "Reprendre la parole" : "Mode discret"}
               </button>
+              {serverVad === false && (
+                <button type="button" className="dj-btn dj-btn-ghost" onClick={() => sessionRef.current?.endTurn()}>J'ai fini de parler</button>
+              )}
               <button type="button" className="dj-btn dj-btn-dark" onClick={stop}>Terminer</button>
             </>
           ) : (
-            <button type="button" className="dj-btn dj-btn-primary" onClick={() => setStatus("setup")}>Nouvelle session</button>
+            <>
+              <AdminLink />
+              <button type="button" className="dj-btn dj-btn-primary" onClick={() => setStatus("setup")}>Nouvelle session</button>
+            </>
           )}
           <input ref={fileInput} type="file" accept="audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void startWithFile(f); }} />
         </div>
@@ -430,6 +438,9 @@ export function DemoPage() {
             </div>
             <h2 style={{ fontSize: 22 }} aria-live="polite">{etat}</h2>
             <p>{etatLigne}</p>
+            {running && serverVad !== null && (
+              <p style={{ fontSize: 12 }}>{serverVad ? "Pauses détectées par le serveur (Silero)." : "Pauses détectées par le navigateur, après environ 1 s de silence."}</p>
+            )}
             {replayProgress !== null && (
               <div className="dj-progress" style={{ width: "100%", background: "#13615D" }}><span style={{ width: `${Math.round(replayProgress * 100)}%`, background: "#E07A4F" }} /></div>
             )}
@@ -443,7 +454,7 @@ export function DemoPage() {
             return (
               <div className="dj-panel" style={{ padding: 16, gap: 6 }}>
                 <p className="dj-kicker">Latence de réponse</p>
-                <p style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 28, fontWeight: 700 }}>
+                <p style={{ fontFamily: "var(--police-titre)", fontSize: 28, fontWeight: 700 }}>
                   {derniere.total_ms ?? "—"} ms
                   {mediane != null && totaux.length > 1 && <span style={{ fontSize: 14, fontWeight: 500, color: "var(--doux)" }}> · médiane {mediane} ms sur {totaux.length} tours</span>}
                 </p>
@@ -472,7 +483,7 @@ export function DemoPage() {
             </div>
           )}
 
-          {error && <p role="alert" className="dj-note" style={{ color: "#7A3518" }}>{error}</p>}
+          {error && <p role="alert" className="dj-note" style={{ color: "var(--laterite-texte)" }}>{error}</p>}
         </aside>
       </main>
     </div>

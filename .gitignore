@@ -1,5 +1,6 @@
 # Secrets & config locale
 .env
+*.bak
 
 # Environnements virtuels
 venv/

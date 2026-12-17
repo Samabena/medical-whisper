@@ -102,7 +102,7 @@ export function AccountDetailPage() {
           {nouvelleCle && (
             <div className="key-reveal">
               <div className="flex-1">
-                <div className="subtle" style={{ color: "#cbd5e1", marginBottom: 4 }}>Clé créée — copiez-la, elle ne sera plus affichée.</div>
+                <div className="subtle">Clé créée — copiez-la, elle ne sera plus affichée.</div>
                 <code>{nouvelleCle}</code>
               </div>
               <Button variant="secondary" className="btn-sm" onClick={() => copy(nouvelleCle)}><IconCopy size={15} /> Copier</Button>

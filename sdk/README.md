@@ -1,5 +1,8 @@
 # SDK & Intégration — Voice-to-Form Live
 
+> **Pour intégrer Djeli, commencez par le guide : page `/docs` de votre instance** (source :
+> `frontend/src/docs/integration.md`). Ce fichier détaille les SDK et certains points avancés.
+
 > Objectif : intégrer le remplissage vocal en **moins de 30 minutes**, sans jamais
 > exposer votre clé API au navigateur.
 
@@ -155,7 +158,8 @@ Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à 
 | `enum` | `open-choice` (answerOption en Coding) | `valueCoding`, ou `valueString` si la valeur dictée est hors liste |
 | `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
 
-- `status` : `completed` si le médecin a validé à la voix, `in-progress` sinon.
+- `status` : `completed` si le statut Djeli est `termine`, `in-progress` sinon. Une coupure pendant
+  le récapitulatif donne aussi `termine` : faites relire le dossier avant de l'enregistrer.
 - Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
   `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`).
 - Une valeur qui ne se convertit pas au type attendu (« début mai 1982 » pour une date) n'a pas
@@ -272,7 +276,7 @@ l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
 
 | Événement | Quand | Mode |
 |-----------|-------|------|
-| `session.completed` | formulaire corrigé puis validé vocalement | léger / complet |
+| `session.completed` | formulaire validé vocalement, ou connexion coupée pendant le récapitulatif | léger / complet |
 | `session.incomplete` | limite de tours, arrêt, déconnexion, LLM indisponible | léger / complet |
 | `form.updated` | champs remplis pendant la dictée (`data.seq` croissant) | complet uniquement |
 | `webhook.test` | bouton « Envoyer un test » | — |
@@ -329,7 +333,7 @@ Règles côté récepteur (exemple complet : `examples/webhook_receiver.py`) :
 |--------|----------|------|------|
 | POST | `/v1/integration/sessions` | `X-API-Key` | Crée une session + jeton |
 | GET  | `/v1/integration/sessions/{id}/result` | `X-API-Key` | Formulaire final |
-| WS   | `/v1/live/{session_id}?token=…` | jeton éphémère | Dialogue temps réel (EPIC 7) |
+| WS   | `/v1/live/{session_id}?token=…` | jeton éphémère | Dialogue temps réel |
 
-> ⚠️ Le transport WebSocket (étape 2) est finalisé à l'EPIC 7 ; `browser.ts` en fournit
-> une implémentation de référence alignée sur le protocole de messages prévu.
+> ⚠️ `browser.ts` ne signale pas encore les messages `interrupted`, `awaiting_confirmation` et
+> `error`. Pour une interface complète, utilisez le widget ou l'exemple du guide `/docs`.

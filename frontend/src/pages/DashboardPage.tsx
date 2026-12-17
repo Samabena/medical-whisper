@@ -25,7 +25,7 @@ export function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title="Tableau de bord" sub="Vue d'ensemble de votre plateforme Voice-to-Form." />
+      <PageHeader title="Tableau de bord" sub="Vue d'ensemble de la plateforme Djeli." />
 
       <div className="stats-grid">
         {stats.map((s) => (

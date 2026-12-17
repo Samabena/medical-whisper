@@ -143,7 +143,7 @@ function Relecture({ referentiel, medecins, onClose, onDone }: {
         <Button variant="primary" onClick={() => void envoyer()} disabled={!etat || memberId === "" || (!approuve && !commentaire.trim())}>Consigner l'avis</Button></>}>
       {!etat ? <Loading /> : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ maxHeight: 360, overflow: "auto", border: "1px solid var(--border, #e5e7eb)", borderRadius: 10 }}>
+          <div style={{ maxHeight: 360, overflow: "auto", border: "1px solid var(--border)", borderRadius: 10 }}>
             {referentiel === "alertes" ? <ContenuAlertes c={etat.contenu ?? {}} /> : (
               <>
                 <Tabs tabs={domaines.map((d) => ({ key: d, label: `${d} (${etat.contenu!.domaines[d].length})` }))} active={actif} onChange={setOnglet} />

@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/auth";
 import { Button, Field } from "../components/ui";
-import { IconWave } from "../components/Icons";
+import { Logo } from "../components/Brand";
 
 export function LoginPage() {
   const { login, authenticated } = useAuth();
@@ -32,12 +32,10 @@ export function LoginPage() {
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
-          <div className="brand-logo">
-            <IconWave size={24} />
-          </div>
+          <Logo size={48} />
           <div>
-            <h1>Voice-to-Form Live</h1>
-            <div className="sub">Console d'administration</div>
+            <h1>djeli</h1>
+            <div className="sub">Administration</div>
           </div>
         </div>
 

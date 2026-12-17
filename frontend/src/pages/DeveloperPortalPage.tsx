@@ -12,6 +12,7 @@ import {
   type PortalSession,
   type PortalUsage,
 } from "../api/client";
+import { AdminLink, Logo } from "../components/Brand";
 import "../demo/demo.css";
 import "../demo/portal.css";
 
@@ -91,6 +92,12 @@ export function DeveloperPortalPage() {
   if (!apiKey) {
     return (
       <div className="dj">
+        <header className="dj-header">
+          <span className="dj-brand"><Logo /> djeli</span>
+          <span style={{ flex: 1 }} />
+          <a className="dj-btn dj-btn-ghost" href="/docs">Documentation</a>
+          <AdminLink />
+        </header>
         <div className="dj-setup">
           <form className="dj-setup-card" onSubmit={(e) => { e.preventDefault(); const k = saisie.trim(); sessionStorage.setItem(KEY_STORAGE, k); setApiKey(k); }}>
             <span className="dj-kicker">Portail développeurs</span>
@@ -113,10 +120,12 @@ export function DeveloperPortalPage() {
   return (
     <div className="dj">
       <header className="dj-header">
-        <span className="dj-brand">Djeli <span className="dj-kicker">développeurs</span></span>
+        <span className="dj-brand"><Logo /> djeli <span className="dj-kicker">développeurs</span></span>
         {vue && <span className="dj-pill dj-pill-neutral">{vue.compte.nom}</span>}
         {vue && <span className={`dj-pill ${sandbox ? "dj-pill-rec" : "dj-pill-ok"}`}>{sandbox ? "Clé de test" : "Clé de production"}</span>}
         <span style={{ flex: 1 }} />
+        <AdminLink />
+        <a className="dj-btn dj-btn-ghost" href="/docs">Documentation</a>
         <a className="dj-btn dj-btn-ghost" href="/v1/docs" target="_blank" rel="noreferrer">Référence API</a>
         <button type="button" className="dj-btn dj-btn-ghost" onClick={() => { sessionStorage.removeItem(KEY_STORAGE); setApiKey(""); setVue(null); }}>Changer de clé</button>
       </header>
@@ -159,12 +168,7 @@ curl -s -X POST ${base}/v1/integration/sessions \\
               <h3>Faites parler le médecin dans le navigateur</h3>
               <p className="dj-note">Le plus simple : le widget, en une ligne. <code className="djp-mono">session-url</code> pointe vers un endpoint de votre backend qui crée la session (étape 2) et renvoie sa réponse. Ajoutez l'origine de votre site aux origines autorisées de votre compte.</p>
               <Code>{`<script type="module" src="${base}/widget/djeli-session.js"></script><djeli-session session-url="/api/djeli-session" mode="guide" voice="awa"></djeli-session>`}</Code>
-              <p className="dj-note">Pour une interface sur mesure, le SDK navigateur (sdk/typescript/browser.ts) donne accès aux mêmes événements. Pour essayer sans coder : la console <a href="/demo">/demo</a>.</p>
-              <Code>{`import { startLiveSession } from "./browser";
-
-const live = await startLiveSession(session.ws_url, session.token);
-live.onFormState((form) => afficher(form));
-live.onFinal((final) => enregistrer(final));`}</Code>
+              <p className="dj-note">Interface sur mesure, consentement du patient, webhooks, erreurs : voir la <a href="/docs">documentation</a>. Pour essayer sans coder : la <a href="/demo">console live</a>.</p>
             </li>
             <li>
               <h3>Recevez le dossier validé</h3>

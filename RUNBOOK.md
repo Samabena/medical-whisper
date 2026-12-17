@@ -1,7 +1,7 @@
 # Runbook d'exploitation — Voice-to-Form Live (sandwich CPU)
 
 > Architecture : `ARCHITECTURE.md` · Doc technique : `DOCUMENTATION_TECHNIQUE.md`
-> · Backlog : `BACKLOG.md` · Intégration cliente : `sdk/README.md`.
+> · Backlog : `BACKLOG.md` · Intégration cliente : page `/docs` (`frontend/src/docs/integration.md`).
 
 Architecture cible : **« sandwich »** — STT (WhisperLive en ligne) → agent + extracteur
 (Ollama Cloud) → TTS (Piper). Services Docker locaux : `backend`, `frontend`, `db`, `redis`,

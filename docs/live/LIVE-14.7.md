@@ -35,7 +35,7 @@ vraie consultation avant de basculer la prod (DEP-14.8). Deux volets :
   ```
 - Un compte et le formulaire `consultation` : `python scripts/seed_dev.py` (affiche une clé API).
 - Au démarrage, le backend doit journaliser `agent vocal=omni`. La console affiche alors
-  « Écoute : détection de parole côté serveur (Silero) ».
+  « Pauses détectées par le serveur (Silero) ».
 
 ## 1. Rejeu automatique
 
@@ -75,7 +75,7 @@ silence de fin de phrase du VAD (`VAD_SILENCE_MS`, 900 ms par défaut).
 
 ## 2. Essais manuels sur les vrais postes
 
-Console live (`/console`), navigateur et matériel des médecins. Cocher et noter les écarts.
+Console live (`/demo`), navigateur et matériel des médecins. Cocher et noter les écarts.
 
 | # | Scénario | Comment | Attendu | OK ? | Notes |
 |---|---|---|---|---|---|
