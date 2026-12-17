@@ -282,7 +282,38 @@ app.post("/hooks/djeli", express.raw({ type: "application/json" }), (req, res) =
 
 ## Interface sur mesure
 
-Si le widget ne convient pas, parlez directement au WebSocket. Votre page doit alors gérer le micro, la lecture de la voix et les interruptions.
+Si le widget ne convient pas, construisez votre écran avec le SDK navigateur, `sdk/typescript/browser.ts`. Il gère le micro, la lecture de la voix et tous les messages.
+
+```typescript
+import { createAgentPlayer, startLiveSession } from "./browser";
+
+bouton.onclick = async () => {
+  const lecteur = createAgentPlayer(); // depuis un clic, sinon le son est bloqué
+  try {
+    const live = await startLiveSession(session.ws_url, session.token);
+    live.onAgentAudio(lecteur.play);
+    live.onInterrupted(lecteur.flush); // le médecin a repris la parole
+    live.onFormState(afficherFormulaire);
+    live.onAwaitingConfirmation((recap, alertes) => afficherRecap(recap, alertes));
+    live.onFinal((formulaire, { statut }) => terminer(statut, formulaire));
+    live.onError((message) => signaler(message));
+    live.onClose(() => lecteur.close());
+    boutonArret.onclick = () => live.stop();
+  } catch (erreur) { // micro refusé, ou connexion refusée
+    lecteur.close();
+    signaler((erreur as Error).message);
+  }
+};
+```
+
+- Abonnez-vous **juste après** `startLiveSession`, sans autre `await` entre les deux. Vous recevez alors aussi ce qui est arrivé pendant la demande de micro.
+- Si `startLiveSession` échoue, créez une **nouvelle session** : le jeton ne sert qu'une fois.
+- Pour les autres messages du tableau ci-dessous : `live.on("agent_question", (msg) => ...)`.
+- `sendText`, `setDiscreet`, `requestReplay` et `endTurn` envoient les messages correspondants.
+
+### Sans le SDK
+
+Parlez directement au WebSocket. Votre page doit alors gérer elle-même le micro, la lecture de la voix et les interruptions.
 
 ```javascript
 const ws = new WebSocket(`${session.ws_url}?token=${encodeURIComponent(session.token)}`);
@@ -328,8 +359,6 @@ ws.onmessage = ({ data }) => {
 - Envoyez du **PCM 16 bits mono à 16 000 Hz**, en messages binaires. Le navigateur capture souvent à 48 000 Hz : convertissez, par exemple avec `createResampler` du SDK (`sdk/typescript/browser.ts`).
 - Ouvrez le micro avec `echoCancellation: true`. Sans annulation d'écho, l'assistante s'entend parler et se coupe elle-même.
 - Le premier message reçu est `session_config`. Si `server_vad` vaut `true`, envoyez le son **en continu, silences compris**, et n'envoyez pas `end_turn` : le serveur détecte les pauses.
-
-> `startLiveSession` du SDK navigateur ouvre le micro et transmet le son, mais ne signale pas encore les messages `interrupted`, `awaiting_confirmation` et `error`. Pour une interface complète, utilisez le widget ou l'exemple ci-dessus.
 
 ### Messages que vous envoyez
 

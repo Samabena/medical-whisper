@@ -44,11 +44,17 @@ const session = await vtf.createSession("consultation");
 
 ## Étape 2 — Dialogue vocal (votre frontend)
 ```ts
-import { startLiveSession } from "./browser";
+import { createAgentPlayer, startLiveSession } from "./browser";
 
+const player = createAgentPlayer();                // depuis un clic, sinon le son est bloqué
 const live = await startLiveSession(session.ws_url, session.token);
-live.onFormState((state) => renderForm(state));   // champs remplis en direct
-live.onAgentAudio((chunk) => play(chunk));         // voix de l'agent
+live.onFormState((state) => renderForm(state));    // champs remplis en direct
+live.onAgentAudio(player.play);                    // voix de l'agent
+live.onInterrupted(player.flush);                  // le médecin a repris la parole
+live.onAwaitingConfirmation((recap, alerts) => showRecap(recap, alerts));
+live.onFinal((form, { statut }) => finish(statut, form)); // seul « termine » est validé à la voix
+live.onError((message) => showError(message));
+live.onClose(() => player.close());
 // live.stop() pour terminer
 ```
 
@@ -79,7 +85,7 @@ Le premier message reçu sur le WebSocket annonce le mode d'écoute :
 Quand le médecin reprend la parole pendant que l'agent parle, le serveur arrête la réplique en
 cours, cesse d'envoyer son audio et envoie `{ "type": "interrupted" }`. Votre lecteur doit
 alors **vider sa file audio** : sinon les phrases déjà reçues continuent de jouer par-dessus
-le médecin.
+le médecin : `live.onInterrupted(player.flush)` avec le lecteur du SDK.
 
 Pour une coupure perçue en moins de 100 ms, baissez aussi la voix de l'agent localement dès
 qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans attendre le
@@ -335,5 +341,5 @@ Règles côté récepteur (exemple complet : `examples/webhook_receiver.py`) :
 | GET  | `/v1/integration/sessions/{id}/result` | `X-API-Key` | Formulaire final |
 | WS   | `/v1/live/{session_id}?token=…` | jeton éphémère | Dialogue temps réel |
 
-> ⚠️ `browser.ts` ne signale pas encore les messages `interrupted`, `awaiting_confirmation` et
-> `error`. Pour une interface complète, utilisez le widget ou l'exemple du guide `/docs`.
+> `browser.ts` donne accès à tous les messages du serveur : raccourcis `onXxx`, ou
+> `live.on("agent_question", cb)` pour les autres. Leur contenu est décrit dans le guide `/docs`.
