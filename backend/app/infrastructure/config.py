@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # piper_http : serveur Piper distant dans un conteneur dédié (Docker, recommandé).
     tts_backend: Literal["stub", "piper", "piper_http"] = "stub"
     tts_voice_path: str = ""  # chemin du modèle de voix Piper (.onnx) — voix par défaut
+    # Autres serveurs TTS au contrat de piper-server (piper_http) : préfixe de voix → URL.
+    # Ex. TTS_ENGINES='{"chatterbox": "http://127.0.0.1:5100"}' et, au catalogue,
+    # "tts": "chatterbox:femme40" (chatterbox-server/, voix clonée sur GPU).
+    tts_engines: dict[str, str] = {}
     # API-24.1 — Catalogue des voix publiques : identifiant stable → voix du moteur (`tts`,
     # vide = voix par défaut). Surcharge : VOICES='{"awa": {...}}'.
     voices: dict[str, dict] = {
@@ -104,6 +108,9 @@ class Settings(BaseSettings):
     # en données réelles refuse de démarrer hors des régions autorisées (Côte d'Ivoire, ou
     # serveur de la plateforme en on-premise déclaré dans sa région).
     real_patient_data: bool = False
+    # Diagnostic de DÉVELOPPEMENT (données fictives) : écrit dans les journaux ce que le STT
+    # a entendu et ce que l'agent dit, tour par tour. Refusé avec REAL_PATIENT_DATA=true.
+    log_transcripts: bool = False
     processing_region: str = "dev"  # ex. US-CA (Novita), CI (Abidjan)
     real_data_regions: list[str] = ["CI"]
     piper_binary: str = "piper"  # exécutable Piper (PATH ou chemin absolu) — backend `piper`
@@ -152,6 +159,9 @@ class Settings(BaseSettings):
     webhook_enc_key: str = ""
     # File des livraisons : memory (dev, perdue au redémarrage) ou redis (prod, REDIS_URL).
     webhook_queue_backend: Literal["memory", "redis"] = "memory"
+    # Webhooks vers des adresses non publiques (10/8, 192.168/16, Tailscale…) : on-premise
+    # seulement. En SaaS, ils exposeraient le réseau interne (Redis, Postgres) aux clients.
+    webhook_allow_private_networks: bool = False
     webhook_worker_interval_seconds: float = 5.0
 
     # --- Latence du pipeline live (LIVE-7.4) ------------------------------
@@ -179,6 +189,8 @@ class Settings(BaseSettings):
     # VOX-22.2 — Fin de tour sémantique : un final inachevé (« le patient a… euh ») attend
     # jusqu'à N ms la suite de la phrase avant que l'agent réponde. 0 = désactivé.
     turn_hold_ms: int = 1500
+    # Garde anti-écho : phrase finale faite des mots de l'agent, captée pendant qu'il parle (ou dans ce délai, en s) → ignorée. 0 = désactivé.
+    echo_guard_tail_s: float = 1.5
     fillers: list[str] = ["Je note.", "Très bien.", "D'accord, je vois.", "Hum, oui."]
     # Borne de tokens de génération de l'agent. ⚠️ Les modèles à RAISONNEMENT (gpt-oss…)
     # consomment ce budget en raisonnement caché AVANT d'émettre la réponse parlée : trop bas
@@ -217,6 +229,11 @@ class Settings(BaseSettings):
     replay_turn_seconds: int = 30
     # Taux du PCM16 mono envoyé par le navigateur (la console rééchantillonne en 16 kHz pour le STT).
     client_audio_sample_rate: int = 16_000
+    # Garde-fous du flux audio (audit 2026-12-18) : trame max, débit max en multiple du temps
+    # réel, durée max d'une session. 0 = désactivé. Au-delà, la session est fermée.
+    ws_max_frame_bytes: int = 256_000
+    ws_audio_rate_factor: float = 2.0
+    live_session_max_seconds: int = 3600
     # Alertes de cohérence au récapitulatif (INNO-19.3) : constantes / dates impossibles,
     # allergie ↔ classe prescrite, doublon. LLM réservé au texte libre (optionnel).
     coherence_alerts: bool = True
@@ -236,6 +253,11 @@ class Settings(BaseSettings):
                 )
             if self.speech_agent == "stub":
                 raise ValueError("REAL_PATIENT_DATA=true avec SPEECH_AGENT=stub : configuration de démo.")
+            if self.log_transcripts:
+                raise ValueError(
+                    "LOG_TRANSCRIPTS=true interdit avec REAL_PATIENT_DATA=true : la parole du "
+                    "médecin n'est jamais écrite dans les journaux."
+                )
         return self
 
     @field_validator("jwt_secret")

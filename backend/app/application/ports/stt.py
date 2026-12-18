@@ -43,6 +43,9 @@ class SttFinal:
 
     text: str
     words: list[WordConf] = field(default_factory=list)
+    # Transcription suspecte (ex. le modèle a récité son lexique) : ce qu'elle apporte au
+    # formulaire n'est jamais « confiant », le médecin le confirme.
+    doubtful: bool = False
 
 
 # Événements émis par le moteur STT.

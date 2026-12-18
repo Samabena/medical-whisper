@@ -39,7 +39,7 @@ from app.application.ports.speech_agent import (
     Transcript,
 )
 from app.application.ports.stt import SttEndpoint, SttFinal, SttPartial, SttSession, SttStreamPort
-from app.application.ports.tts import TtsPort
+from app.application.ports.tts import TTS_SAMPLE_RATE, TtsPort
 from app.domain.value_objects import Language
 from app.infrastructure.speech.reply import ReplyProvider
 
@@ -56,12 +56,57 @@ _SYMBOLS = re.compile(r"[*_#`~|<>^=+@&{}\[\]\\/]+")
 
 def clean_for_tts(text: str) -> str:
     """Nettoie une réplique avant synthèse vocale : retire émojis, markdown et symboles
-    que Piper lirait à voix haute (@, #, *, …), normalise les espaces."""
-    t = _EMOJI.sub("", text)
+    que Piper lirait à voix haute (@, #, *, …), normalise les espaces.
+
+    Retire aussi les didascalies entre parenthèses ou crochets (« (interrompu par le
+    médecin) », « [rire] ») : jamais prononcées. Une phrase sans aucune lettre (« … »)
+    devient vide : rien à synthétiser."""
+    t = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", text)
+    t = _EMOJI.sub("", t)
     t = re.sub(r"^\s*[-•]\s+", "", t, flags=re.M)  # puces de liste
     t = _SYMBOLS.sub(" ", t)
     t = re.sub(r"\s+", " ", t).strip()
-    return t
+    return t if re.search(r"[^\W\d_]|\d", t) else ""
+
+
+def _mots(text: str) -> list[str]:
+    """Mots normalisés (minuscules, sans accents) pour comparer deux paroles."""
+    import unicodedata
+
+    t = unicodedata.normalize("NFD", text.lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return re.findall(r"[a-z0-9]+", t)
+
+
+ECHO_RATIO = 0.7  # au moins 70 % des mots repris à l'agent : écho, phrase ignorée
+DOUBT_RATIO = 0.4  # au moins 40 % : voix mêlées, transcription douteuse
+
+
+def agent_overlap(user_text: str, agent_words: set[str]) -> float:
+    """Part des mots de la phrase « entendue » que l'agent vient lui-même de dire.
+
+    Sans casque, le micro capte la voix de l'agent : le STT la transcrit comme si le
+    médecin parlait. Une phrase d'un seul mot (« oui », « non ») vaut toujours 0.
+    """
+    # Mots outils exclus : « le patient a… » répondant à « quel âge a le patient ? »
+    # partage « le », « a »… sans être un écho.
+    mots = [m for m in _mots(user_text) if m not in _MOTS_OUTILS]
+    if len(mots) < 2 or not agent_words:
+        return 0.0
+    return sum(1 for m in mots if m in agent_words) / len(mots)
+
+
+_MOTS_OUTILS = frozenset(
+    "le la les l un une des du de d a au aux et ou en est c ce ces cet cette il elle ils "
+    "elles on je j vous nous tu me m te t se s sa son ses mon ma mes votre vos notre nos "
+    "qui que qu quoi pour par sur dans avec pas ne n y the a an of to and is it you "
+    "patient patiente".split()
+)
+
+
+def looks_like_echo(user_text: str, agent_words: set[str]) -> bool:
+    """Vrai si la phrase « entendue » reprend surtout les mots que l'agent vient de dire."""
+    return agent_overlap(user_text, agent_words) >= ECHO_RATIO
 
 
 @dataclass
@@ -79,8 +124,16 @@ class SandwichSpeechSession:
     fillers: tuple[str, ...] = ()
     filler_delay_ms: int = 0
     turn_hold_ms: int = 0  # VOX-22.2
+    # Garde anti-écho : une phrase finale arrivée pendant que l'agent est audible (ou dans
+    # `echo_tail_s` après) et faite surtout de ses mots est ignorée. 0 = désactivé.
+    echo_tail_s: float = 1.5
 
     def __post_init__(self) -> None:
+        # Ce que l'agent a dit récemment : (mots, fin estimée de la lecture côté client).
+        self._dit: list[list] = []  # [mots: set[str], fin: float, début: float]
+        self._audible_until = 0.0  # fin estimée de la lecture de l'audio déjà envoyé
+        # Fin de la dernière phrase captée (le transcript final peut arriver bien après).
+        self._fin_parole: float | None = None
         self._out: asyncio.Queue[SpeechEvent | None] = asyncio.Queue()
         self._reply_lock = asyncio.Lock()
         self._closed = False
@@ -187,8 +240,15 @@ class SandwichSpeechSession:
                 if not parle:
                     continue  # phrase = uniquement des symboles : rien à dire
                 await self._out.put(Transcript(parle, "agent", is_final=False))
+                # Mémorisée AVANT la synthèse : une phrase coupée par un barge-in peut
+                # aussi revenir en écho. Sa fin est mise à jour au fil des chunks.
+                debut_phrase = max(time.monotonic(), self._audible_until)
+                dite: list = [set(_mots(parle)), debut_phrase, debut_phrase]
+                self._dit.append(dite)
                 logger.debug(
-                    "Agent : phrase prête à %d ms : %r", (time.perf_counter() - t0) * 1000, parle
+                    # Longueur seulement : au récap, l'agent relit les données du patient.
+                    "Agent : phrase prête à %d ms (%d caractères)",
+                    (time.perf_counter() - t0) * 1000, len(parle),
                 )
                 try:
                     async for pcm in self.tts.stream(parle, self.voice):
@@ -201,6 +261,9 @@ class SandwichSpeechSession:
                                 "Agent : 1er son (TTS) à %d ms", (time.perf_counter() - t0) * 1000
                             )
                         if pcm:
+                            debut = max(time.monotonic(), self._audible_until)
+                            self._audible_until = debut + len(pcm) / (2 * TTS_SAMPLE_RATE)
+                            dite[1] = self._audible_until
                             await self._out.put(AudioChunk(pcm))
                 except Exception as exc:  # noqa: BLE001 — le TTS ne doit pas casser le relais
                     # %r expose le TYPE même quand str(exc) est vide (ex. NotImplementedError
@@ -222,20 +285,76 @@ class SandwichSpeechSession:
                     if ev.stable and ev.text.strip():
                         await self._out.put(Transcript(ev.text, "user", stable=True))
                 elif isinstance(ev, SttEndpoint):
+                    self._fin_parole = time.monotonic()
                     await self._out.put(SpeechEndpoint())
                 elif isinstance(ev, SttFinal):
-                    if ev.text.strip():
-                        await self._out.put(Transcript(ev.text, "user", is_final=True))
+                    tr = self._accueillir(ev)
+                    if tr is not None:
+                        await self._out.put(tr)
                         # Hors collecte (correction finale, récap), l'orchestrateur pilote
                         # le dialogue (récap/corrections/validation) : pas d'auto-réponse LLM.
                         if self._phase == "collecte":
-                            await self._dire(self.reply.reply(ev.text), amorce=True)
+                            await self._dire(self.reply.reply(tr.text), amorce=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             await self._out.put(SpeechError(str(exc)))
         finally:
             await self._out.put(None)
+
+    def _accueillir(self, ev: SttFinal) -> Transcript | None:
+        """Filtre une phrase finale du STT avant qu'elle n'atteigne l'agent et le formulaire.
+
+        - sans aucune lettre ni chiffre (« ... », « [silence] ») : ignorée ;
+        - faite surtout des mots que l'agent disait : écho, ignorée ;
+        - en partie faite de ses mots, ou signalée par le STT (lexique récité) : gardée
+          mais douteuse (valeurs « incertain »).
+
+        Une phrase captée pendant que l'agent parle n'est PAS douteuse pour autant : le
+        médecin lui coupe souvent la parole, ou dicte par-dessus.
+        """
+        # Annotations du STT (« [silence] », « (bruit) ») retirées ; le reste est gardé tel
+        # quel (« 13/8 » doit rester intact pour l'extraction).
+        texte = re.sub(r"\s+", " ", re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", ev.text)).strip()
+        if not re.search(r"[^\W_]", texte):
+            texte = ""
+        maintenant = time.monotonic()
+        # Instant où la phrase captée s'est terminée (endpoint), sinon maintenant.
+        capte = self._fin_parole if self._fin_parole is not None else maintenant
+        self._fin_parole = None
+        if not texte:
+            return None
+        part = self._overlap(texte, capte)
+        if part >= ECHO_RATIO:
+            logger.info(
+                "Écho de l'agent ignoré (%d mots, %d %% repris de sa réplique)",
+                len(_mots(texte)), part * 100,
+            )
+            return None
+        raisons = [r for r, oui in (
+            ("lexique récité", ev.doubtful),
+            (f"{part:.0%} repris à l'agent", part >= DOUBT_RATIO),
+        ) if oui]
+        if raisons:
+            logger.info(
+                "Transcription douteuse (%s) : valeurs gardées « incertain »", ", ".join(raisons)
+            )
+        return Transcript(texte, "user", is_final=True, doubtful=bool(raisons))
+
+    def _overlap(self, text: str, capte: float) -> float:
+        """Part de la phrase finale reprise à ce que l'agent disait quand elle a été captée."""
+        if self.echo_tail_s <= 0:
+            return 0.0
+        maintenant = time.monotonic()
+        # Répliques audibles quand la phrase a été captée, ou finies depuis < `echo_tail_s`.
+        recents = [
+            m for m, fin, debut in self._dit
+            if debut <= capte and fin + self.echo_tail_s >= capte
+        ]
+        self._dit = [d for d in self._dit if d[1] + 30 >= maintenant]  # borne la mémoire
+        if not recents:
+            return 0.0
+        return agent_overlap(text, set().union(*recents))
 
     # --- Interface SpeechSession --------------------------------------------
     async def send_audio(self, frame: bytes) -> None:
@@ -305,6 +424,7 @@ class SandwichSpeechAgent:
     fillers: tuple[str, ...] = ()  # VOX-22.3
     filler_delay_ms: int = 0
     turn_hold_ms: int = 0  # VOX-22.2
+    echo_tail_s: float = 1.5  # garde anti-écho ; 0 = désactivé
 
     async def open(
         self,
@@ -328,4 +448,5 @@ class SandwichSpeechAgent:
             fillers=self.fillers,
             filler_delay_ms=self.filler_delay_ms,
             turn_hold_ms=self.turn_hold_ms,
+            echo_tail_s=self.echo_tail_s,
         )

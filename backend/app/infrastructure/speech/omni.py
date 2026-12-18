@@ -30,11 +30,12 @@ from app.application.forms.prompt_builder import (
     build_spelling_transcription_prompt,
     build_transcription_instruction,
     is_only_form_term,
+    mostly_terms,
     recites_terms,
 )
 from app.application.live.spelling_mode import is_respelling
 from app.application.ports.llm import LlmError, LlmUnavailableError
-from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint, Transcript
+from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint
 from app.application.ports.stt import SttEndpoint, SttEvent, SttFinal, UtteranceTranscriberPort
 from app.application.ports.tts import TtsPort
 from app.application.ports.vad import (
@@ -64,6 +65,14 @@ class _Panne:
 
     def __init__(self, exc: LlmUnavailableError) -> None:
         self.exc = exc
+
+
+MAX_WORDS_PER_S = 4.5  # débit de parole rapide ; au-delà, le texte ne vient pas de l'audio
+
+
+def plausible(texte: str, audio_s: float) -> bool:
+    """Le texte peut-il avoir été prononcé dans `audio_s` secondes ? (marge de 2 mots)"""
+    return len(texte.split()) <= 2 + MAX_WORDS_PER_S * audio_s
 
 
 class OmniSttSession:
@@ -171,23 +180,29 @@ class OmniSttSession:
             self._spec[1].cancel()
             self._spec = None
 
-    async def _transcrire(self, audio: bytes) -> str:
+    async def _transcrire(self, audio: bytes) -> tuple[str, bool]:
+        """(texte, douteux). Douteux : le modèle a récité son lexique sur cette phrase."""
         if self._answering and self._plain_prompt:
             texte = await self._transcriber.transcribe(audio, prompt=self._plain_prompt)
             if not is_respelling(texte):
-                return texte
+                return texte, False
             # Le médecin épelle à nouveau sans dire « non » : la consigne des lettres est plus sûre.
-            return await self._transcriber.transcribe(audio, prompt=self._spelling_prompt)
+            return await self._transcriber.transcribe(audio, prompt=self._spelling_prompt), False
         consigne = self._consigne()
         texte = await self._transcriber.transcribe(audio, prompt=consigne)
         if consigne != self._prompt or not self._plain_prompt:
-            return texte
-        if not (recites_terms(texte, self._terms) or is_only_form_term(texte, self._form_terms)):
-            return texte
+            return texte, False
+        if not (
+            recites_terms(texte, self._terms)
+            or mostly_terms(texte, self._terms)
+            or is_only_form_term(texte, self._form_terms)
+        ):
+            return texte, False
         # Le modèle a recopié le lexique : ce texte n'a pas été prononcé, il ne doit jamais
-        # atteindre le formulaire. Seconde écoute sans liste (donc sans récitation possible).
+        # atteindre le formulaire. Seconde écoute sans liste (donc sans récitation possible),
+        # marquée douteuse : sur une phrase aussi mal entendue, rien n'est « confiant ».
         logger.warning("Omni : récitation du lexique détectée, phrase retranscrite sans lexique.")
-        return await self._transcriber.transcribe(audio, prompt=self._plain_prompt)
+        return await self._transcriber.transcribe(audio, prompt=self._plain_prompt), True
 
     async def _transcrire_en_ordre(self) -> None:
         """Une phrase à la fois, dans l'ordre : endpoint puis final."""
@@ -196,9 +211,9 @@ class OmniSttSession:
             await self._out.put(SttEndpoint())
             try:
                 if spec is not None and not spec.cancelled():
-                    texte = await spec  # transcription spéculative reprise telle quelle
+                    texte, douteux = await spec  # transcription spéculative reprise telle quelle
                 else:
-                    texte = await self._transcrire(audio)
+                    texte, douteux = await self._transcrire(audio)
             except asyncio.CancelledError:
                 if self._closed:
                     raise
@@ -210,15 +225,25 @@ class OmniSttSession:
                 logger.warning("Transcription Omni en échec : %s", exc)
                 continue
             logger.debug(
-                "Omni transcription : audio=%.2f s, spéculative=%s, %d ms après la fin de phrase, mode=%s, texte=%r",
+                # Jamais le texte (parole du médecin) : LOG_LEVEL=DEBUG n'est pas bridé par
+                # REAL_PATIENT_DATA. Pour le lire en dev : LOG_TRANSCRIPTS=true (orchestrateur).
+                "Omni transcription : audio=%.2f s, spéculative=%s, %d ms après la fin de "
+                "phrase, mode=%s, %d mots",
                 len(audio) / 32_000,
                 spec is not None and not spec.cancelled(),
                 (time.perf_counter() - t_fin) * 1000,
                 "épellation" if self._spelling else "normal",
-                texte,
+                len(texte.split()),
             )
+            if texte.strip() and not plausible(texte, len(audio) / 32_000):
+                # Paragraphe entier « entendu » dans une seconde de bruit : Omni a inventé.
+                logger.warning(
+                    "Omni : transcription rejetée, %d mots pour %.1f s d'audio (invention).",
+                    len(texte.split()), len(audio) / 32_000,
+                )
+                continue
             if texte.strip():
-                await self._out.put(UtteranceFinal(texte.strip(), audio=audio))
+                await self._out.put(UtteranceFinal(texte.strip(), audio=audio, doubtful=douteux))
 
 
 class OmniSpeechSession(SandwichSpeechSession):
@@ -234,13 +259,18 @@ class OmniSpeechSession(SandwichSpeechSession):
         try:
             async for ev in self._stt_events():
                 if isinstance(ev, SttEndpoint):
+                    self._fin_parole = time.monotonic()
                     await self._out.put(SpeechEndpoint())
-                elif isinstance(ev, SttFinal) and ev.text.strip():
-                    await self._out.put(Transcript(ev.text, "user", is_final=True))
+                elif isinstance(ev, SttFinal):
+                    # Mêmes filtres que le sandwich : écho, texte vide, phrase douteuse.
+                    tr = self._accueillir(ev)
+                    if tr is None:
+                        continue
+                    await self._out.put(tr)
                     # Hors collecte (correction, récap, épellation), l'orchestrateur pilote.
                     if self._phase == "collecte":
                         audio = ev.audio if isinstance(ev, UtteranceFinal) else None
-                        await self._dire(self.reply.reply(ev.text, audio=audio), amorce=True)
+                        await self._dire(self.reply.reply(tr.text, audio=audio), amorce=True)
         except asyncio.CancelledError:
             raise
         except LlmUnavailableError as exc:
@@ -274,6 +304,7 @@ class OmniSpeechAgent:
     fillers: tuple[str, ...] = ()  # VOX-22.3
     filler_delay_ms: int = 0
     turn_hold_ms: int = 0  # VOX-22.2
+    echo_tail_s: float = 1.5  # garde anti-écho (sandwich) ; 0 = désactivé
     # Termes de la consigne à partir des hotwords du formulaire (ex. + lexique global borné).
     terms: TermsFn = field(default=lambda mots: mots)
     # Garde les connexions vers Omni ouvertes pendant une session ; rend de quoi arrêter.
@@ -311,6 +342,7 @@ class OmniSpeechAgent:
             fillers=self.fillers,
             filler_delay_ms=self.filler_delay_ms,
             turn_hold_ms=self.turn_hold_ms,
+            echo_tail_s=self.echo_tail_s,
         )
         session.release_warm = self.keep_warm()
         return session

@@ -69,8 +69,13 @@ def test_jeton_admin_refuse_comme_jeton_de_session():
 def test_adresses_de_webhook_interdites():
     for ip in ("127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "::ffff:127.0.0.1", "fe80::1"):
         assert adresse_interdite(ip), ip
-    for ip in ("10.0.0.5", "192.168.1.10", "41.66.12.3"):  # réseau interne on-premise permis
-        assert not adresse_interdite(ip), ip
+    internes = ("10.0.0.5", "192.168.1.10", "172.18.0.3", "100.101.102.103", "fd00::1")
+    for ip in internes:  # réseau Docker, Tailscale… : refusés en SaaS
+        assert adresse_interdite(ip), ip
+        assert not adresse_interdite(ip, reseaux_prives=True), ip  # permis en on-premise
+    assert not adresse_interdite("41.66.12.3")
+    for ip in ("127.0.0.1", "169.254.169.254"):  # jamais, même en on-premise
+        assert adresse_interdite(ip, reseaux_prives=True), ip
 
 
 def test_webhook_vers_metadonnees_cloud_jamais_envoye():

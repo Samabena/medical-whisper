@@ -18,6 +18,10 @@ COPY migrations ./migrations
 
 EXPOSE 8000
 
+# Jamais root à l'exécution : rien n'est écrit sur le disque de l'image.
+RUN useradd --system --uid 10001 --no-create-home djeli
+USER djeli
+
 # Surchargé par docker-compose (uvicorn / alembic upgrade head).
 # --ws websockets-sansio : l'implémentation par défaut coupe la session quand un pong et de
 # l'audio partent en même temps vers un client lent (tests/test_ws_server.py).

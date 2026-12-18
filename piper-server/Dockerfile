@@ -11,8 +11,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
-RUN pip install --upgrade pip && pip install "piper-tts>=1.2"
+RUN pip install --upgrade pip && pip install "piper-tts==1.9.2"
 COPY server.py ./
+# Jamais root à l'exécution : les voix sont montées en lecture seule.
+RUN useradd --system --uid 10001 --no-create-home djeli
+USER djeli
 
 EXPOSE 5000
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.application.live.connection import AudioFrame, ClientMessage, Closed, Control
+from app.application.live.connection import AudioFrame, ClientMessage, Control
 from app.application.live.orchestrator import RunLiveDialogue
 from app.domain.entities import (
     FieldValue,

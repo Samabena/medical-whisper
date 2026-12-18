@@ -5,22 +5,25 @@ Une app cliente intègre notre API ; le médecin parle, un agent vocal full-dupl
 conversation, et le formulaire se remplit en direct par extraction LLM. Pas d'UI finale de
 notre côté — les clients ont la leur.
 
-Architecture cible : **« sandwich » CPU** (sans GPU) — STT (faster-whisper) → agent (Ollama)
-→ TTS (Piper), avec un extracteur LLM lisant le transcript.
+Agent vocal actuel : **Omni** — Silero VAD → Qwen3-Omni (transcription + réponse, GPU via
+llama-server) → TTS Piper, avec un extracteur LLM lisant la dictée. Variante sans GPU :
+**« sandwich »** — STT (faster-whisper) → agent (Ollama) → TTS (Piper).
 
 > Pivot depuis le pipeline turn-based v1 (archivé : `docs/BACKLOG_v1_voice_to_form_archive.md`).
 
 ## Stack
-React + TS (admin) · FastAPI async (clean architecture) · PostgreSQL · Redis ·
-faster-whisper (STT, CPU) · Piper (TTS, CPU) · Ollama (agent + extraction) ·
-Docker Compose · Caddy (TLS).
+React 19 + TS (admin, démo, widget) · FastAPI async (clean architecture) · PostgreSQL · Redis ·
+Qwen3-Omni (llama-server, GPU) · Silero VAD · faster-whisper (STT, CPU) · Piper (TTS, CPU) ·
+Ollama (variante CPU) · Docker Compose · Caddy (TLS).
 
 ## Documentation
 | Doc | Contenu |
 |-----|---------|
 | `DOCUMENTATION_TECHNIQUE.md` | Doc technique consolidée : archi, composants Docker, API, données, config, sécurité |
 | `ARCHITECTURE.md` | Couches clean archi, flux jeton éphémère, sécurité, conformité santé |
-| `BACKLOG.md` | EPICs 0–11 (tous implémentés) |
+| `BACKLOG.md` | EPICs 0–25 (plan Djeli 2027 : EPICs 20–25) |
+| `DEV_LOCAL.md` | Lancer la plateforme sur un poste (stub, Omni, Piper) |
+| `docs/SECURITE_REVUE_PRE_PENTEST.md` | Revue de sécurité, audit du 2026-12-18, risques acceptés |
 | `RUNBOOK.md` | Exploitation : dev/voice/prod (CPU), migrations, sauvegarde, dépannage |
 | `frontend/src/docs/integration.md` | Guide d'intégration, affiché sur la page publique `/docs` |
 | `sdk/README.md` | SDK Python/TS, points avancés |
@@ -35,7 +38,9 @@ Le dialogue live tourne avec l'**agent stub** (sans GPU ni LLM).
 
 Tests backend :
 ```bash
-cd backend && python -m venv .venv && .venv/Scripts/activate && pip install -e ".[dev]" && pytest
+cd backend && python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements-lock.txt && .venv/Scripts/python -m pip install -e . --no-deps
+.venv/Scripts/python -m pytest
 ```
 
 ---
@@ -59,7 +64,7 @@ curl -X POST https://api.voice-to-form/v1/integration/sessions \
 
 ### 3 — Frontend client : dialogue temps réel
 ```ts
-const ws = new WebSocket(`${ws_url}?token=${token}`);   // micro 24 kHz ↔ voix de l'agent
+const ws = new WebSocket(`${ws_url}?token=${token}`);   // micro PCM16 16 kHz ↔ voix de l'agent
 ws.onmessage = (e) => {/* {type:"form_state"} → MAJ formulaire en direct ;
   {type:"awaiting_confirmation"} → récap vocal, l'utilisateur valide À LA VOIX ;
   {type:"final"} → fini */};
@@ -78,7 +83,7 @@ curl https://api.voice-to-form/v1/integration/sessions/$SID/result -H "X-API-Key
 |---------------------|------|
 | `termine` | Champs requis complétés **et validés vocalement** par l'utilisateur (récapitulatif + « oui c'est bon ») |
 | `non_valide` | Champs requis complétés, mais session finie pendant le récapitulatif, sans validation : à relire |
-| `incomplet` | Clôture après trop de tours pendant la collecte (champs requis à vérifier) |
+| `incomplet` | Clôture pendant la collecte : trop de tours (annoncé à voix haute), arrêt, déconnexion ou limite du flux audio |
 
 | Code | Sens |
 |------|------|
@@ -88,9 +93,12 @@ curl https://api.voice-to-form/v1/integration/sessions/$SID/result -H "X-API-Key
 | 429 `quota_depasse` | limite de débit |
 | 503 `service_indisponible` | modèle / LLM injoignable |
 
-WebSocket : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session introuvable.
+WebSocket : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session introuvable
+· `1009` trame audio trop grosse · `1008` audio plus rapide que le temps réel ou session de plus d'une heure.
 
 ## Données de santé
 Aucune persistance d'audio ni de transcript. La base ne stocke que des métadonnées
 (comptes, clés, formulaires, usage). Le formulaire final est purgé après une rétention courte.
+Les journaux n'écrivent jamais la parole du médecin, même en `DEBUG`. Le GPU de test (Novita,
+Californie) ne reçoit que des données fictives.
 Voir `ARCHITECTURE.md §7`.

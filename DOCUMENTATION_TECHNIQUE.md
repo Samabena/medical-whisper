@@ -1,7 +1,8 @@
 # Documentation technique — Voice-to-Form **Live**
 
 > Service B2B de remplissage de **formulaires médicaux par dialogue vocal temps réel**.
-> Version backend : **2.0.0** · Architecture : **« sandwich » CPU** (sans GPU).
+> Version backend : **2.0.0** · Agents vocaux : **Omni** (Qwen3-Omni sur GPU, cible actuelle)
+> ou **« sandwich »** (STT → LLM → TTS, CPU). Mise à jour : audit du 2026-12-18.
 >
 > Documents liés : `ARCHITECTURE.md` (détail des couches) · `RUNBOOK.md` (exploitation)
 > · `BACKLOG.md` (EPICs) · `sdk/README.md` (intégration cliente) · `README.md` (démarrage).
@@ -42,13 +43,48 @@ Le cœur temps réel décompose la parole en trois maillons remplaçables :
 - **Extracteur** : lit le transcript et remplit le formulaire via **Ollama** en sorties structurées
   (JSON schema), en fusionnant sans écraser les champs déjà « confiants ».
 
+### L'agent Omni (`SPEECH_AGENT=omni`, cible actuelle)
+Même découpage, mais le STT en streaming est remplacé par **Silero VAD + Qwen3-Omni** :
+
+```
+  micro client (PCM16 16 kHz, flux continu)
+        │
+        ▼
+  Silero VAD (CPU, côté backend) ── phrase complète ──► Qwen3-Omni (llama-server, GPU)
+                                                          │ 1) transcription (température 0)
+                                                          │ 2) réponse de l'agent (même audio)
+                                                          ▼
+                                        filtres de transcription ──► extracteur ──► form_state
+                                                          │
+                                                          ▼
+                                             TTS : Piper (piper_http) ou moteur
+                                             nommé dans TTS_ENGINES (ex. Chatterbox)
+```
+
+Le client streame le micro **sans filtrer le silence ni envoyer `end_turn`** : la VAD découpe
+les phrases (`session_config.server_vad=true`). Code : `app/infrastructure/speech/omni.py`
+(`OmniSttSession` hérite de la session sandwich : mêmes filtres, même TTS).
+
+**Filtres de transcription** (`sandwich.py: _accueillir`, `omni.py`), appliqués avant
+l'extraction. Ils existent parce qu'Omni, modèle de langage, *invente* parfois un texte à
+partir du silence ou de la voix de l'agent :
+
+| Filtre | Règle | Effet |
+|--------|-------|-------|
+| Texte sans lettre | « ... », « [silence] », didascalies entre () ou [] | ignoré, ne compte pas comme un tour |
+| Écho de l'agent | ≥ 70 % des mots repris de ce que l'agent disait (fenêtre `ECHO_GUARD_TAIL_S`) | ignoré |
+| Reprise partielle | ≥ 40 % des mots repris | gardé, valeurs « incertain » |
+| Récitation du lexique | termes de la consigne d'affilée, ou ≥ 75 % du texte fait de ces termes | retranscrit sans lexique, valeurs « incertain » |
+| Débit impossible | plus de 4,5 mots par seconde d'audio (+ 2 mots) | rejeté (invention) |
+
 ### Stack technique
 | Domaine | Technologie |
 |---------|-------------|
-| Backend | Python 3.11+, FastAPI async, clean architecture |
+| Backend | Python 3.11+ (3.13 : `audioop-lts`), FastAPI 0.168 async, SQLAlchemy 2.1, clean architecture |
 | Base de données | PostgreSQL (asyncpg) + SQLAlchemy 2.0 async + Alembic |
 | Cache / éphémère | Redis (jetons, pub/sub, rate-limit) |
-| Frontend admin | React + TypeScript (Vite) → nginx |
+| Frontend admin | React 19 + React Router 7 + TypeScript 7 (Vite 8) → nginx 1.28 |
+| Agent Omni | Qwen3-Omni (llama-server, llama.cpp CUDA) sur GPU, Silero VAD (ONNX, CPU) |
 | STT | faster-whisper (CPU) via WebSocket type WhisperLive |
 | TTS | Piper (CPU) via serveur HTTP dédié |
 | Agent + extraction | Ollama Cloud (`https://ollama.com`, clé API) |
@@ -117,9 +153,10 @@ Chaque serveur est un **composant Docker distinct**, orchestré par `docker-comp
 ### 3.2 Backends interchangeables (pilotés par `.env`)
 | Maillon | Var | Valeurs |
 |---------|-----|---------|
-| Agent vocal | `SPEECH_AGENT` | `stub` (dev) · `sandwich` (prod) · `llm` (texte seul) |
+| Agent vocal | `SPEECH_AGENT` | `stub` (dev) · `omni` (Qwen3-Omni, GPU) · `sandwich` (CPU) · `llm` (texte seul) |
 | STT | `STT_BACKEND` | `stub` · `whisperlive` (→ serveur en ligne `ws://srv-team-ia:9300`) |
 | TTS | `TTS_BACKEND` | `stub` · `piper_http` (→ `piper:5000`, recommandé) · `piper` (binaire local) |
+| Moteurs TTS nommés | `TTS_ENGINES` | `{"chatterbox": "http://…:5100"}` : une voix `chatterbox:femme40` part vers ce serveur (même contrat que `piper-server`) ; toute autre voix reste sur Piper |
 | Agent LLM | `AGENT_BACKEND` | `scripted` (dev) · `ollama` (streaming) · `openai_compat` (llama-server, GPU) |
 | Extraction | `EXTRACTOR_BACKEND` | `null` (dev) · `keyword` · `ollama` · `openai_compat` (JSON imposé) |
 
@@ -145,9 +182,17 @@ client envoie une config JSON, le serveur répond `SERVER_READY`, puis reçoit d
 hallucinations de sous-titres, et émet des segments `{text, completed, words}`. Côté backend,
 l'adaptateur `whisperlive` (`app/infrastructure/stt/whisperlive.py`) parle ce protocole.
 
-**Le serveur Piper** (`piper-server/server.py`) : `POST /synthesize {text, voice}` → `audio/wav`.
-La voix `.onnx` (~63 Mo) est fournie par **volume** (`./voices:/voices:ro`) et non baked dans
-l'image. Adapter côté backend : `app/infrastructure/tts/piper_http.py` (`PiperHttpTts`).
+**Le serveur Piper** (`piper-server/server.py`, piper-tts 1.9.2) : `POST /synthesize {text, voice}`
+→ `audio/wav`, `POST /stream` → PCM16 par phrase, toujours à 22 050 Hz (`X-Sample-Rate`). Voix
+« humanisée » par défaut : `PIPER_LENGTH_SCALE=1.08`, `PIPER_NOISE_SCALE=0.75`,
+`PIPER_NOISE_W=0.9`, pause de 180 ms entre phrases (`PIPER_SENTENCE_PAUSE_MS`) ; une voix
+multi-locuteur se désigne `chemin.onnx#locuteur`. La voix `.onnx` (~63 Mo) est fournie par
+**volume** (`./voices:/voices:ro`) et non baked dans l'image. Adapter côté backend :
+`app/infrastructure/tts/piper_http.py` (`PiperHttpTts`).
+
+**Le serveur Chatterbox** (`chatterbox-server/`, GPU, optionnel) : voix clonée `femme40`, même
+contrat HTTP que Piper. Plus naturelle, mais 3,7 à 5,9 s de latence au premier son mesurées en
+test (2026-12-17) : non retenue pour le temps réel, voix par défaut = Piper.
 
 ---
 
@@ -183,8 +228,14 @@ l'agent relit les valeurs (récap déterministe, lu par le TTS) et attend la **v
 de l'utilisateur (« oui c'est bon » → `final`/`termine`). Les corrections en phase récap peuvent
 écraser un champ confiant (`allow_overwrite`). L'état du formulaire est aussi poussé au LLM agent
 à chaque tour (message système glissant) pour un dialogue naturel qui ne redemande pas le déjà
-noté. Le garde-fou `MAX_USER_TURNS` clôt en `incomplet` (collecte) ou `non_valide` (récap : données
-complètes, jamais validées) ; `stop`/déconnexion en récap sauvegarde aussi en `non_valide`. Leviers de latence :
+noté. Garde-fous de longueur, **toujours annoncés à voix haute avant de clore** :
+- collecte : `max(MAX_USER_TURNS, TURNS_PER_FIELD × nombre de champs)` tours → `incomplet` ;
+- récapitulatif : le plafond global ne s'applique pas ; `MAX_RECAP_TURNS` réponses
+  consécutives sans validation ni correction → `non_valide` (une correction remet le compteur
+  à zéro) ;
+- un texte vide ou sans lettre ne compte pas comme un tour.
+
+`stop`/déconnexion en récap sauvegarde aussi en `non_valide`. Leviers de latence :
 déclenchement spéculatif, barge-in, backchannel, TTS par phrase, cache de prompt
 (cf. `ARCHITECTURE.md §5`).
 
@@ -222,7 +273,17 @@ Messages entrants : trames binaires audio, `{"type":"end_turn"}`, `{"type":"user
 Messages sortants : `{"type":"transcript",…}`, `{"type":"form_state","state":{champ:{valeur,confiance}}}`,
 `{"type":"awaiting_confirmation","recap":…}` (formulaire complet, validation vocale attendue),
 `{"type":"final",…}`, audio binaire de l'agent.
-Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session/compte/formulaire introuvable.
+Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine refusée · `4404` session/compte/formulaire introuvable
+· `1009` trame audio trop grosse (`WS_MAX_FRAME_BYTES`) · `1008` audio envoyé plus vite que
+`WS_AUDIO_RATE_FACTOR` × temps réel, ou session ouverte au-delà de `LIVE_SESSION_MAX_SECONDS`.
+Dans ces deux derniers cas, le formulaire est enregistré en `incomplet`.
+
+### 5.2 bis API publique de la plateforme — `/v1/*` (auth `X-API-Key`)
+Découverte : `GET /v1/voices`, `/v1/modes`, `/v1/hosting`, `/v1/consent`,
+`/v1/fhir/structure-definitions`. Portail développeurs : `GET /v1/portal/overview`,
+`GET|POST /v1/portal/keys`, `DELETE /v1/portal/keys/{key_id}`, `GET /v1/usage`, `GET /v1/sessions`,
+`GET /v1/audit`. Webhooks : `GET /v1/webhook`, `GET /v1/webhook/deliveries`,
+`POST /v1/webhook/test`, `POST /v1/webhook/deliveries/{event_id}/replay`.
 
 ### 5.3 Admin — `/admin/api` (auth JWT admin `require_admin`)
 | Domaine | Endpoints |
@@ -231,13 +292,16 @@ Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine ref
 | Comptes | `POST/GET /accounts`, `GET/PATCH /accounts/{id}` (langue, persona, voix, origines, actif) |
 | Clés API | `POST/GET /accounts/{id}/keys`, `DELETE /accounts/{id}/keys/{key_id}` (clé en clair affichée 1×) |
 | Formulaires | `POST/GET /accounts/{id}/forms`, `GET/PATCH …/{form_id}`, `POST …/{form_id}/publish` (versionnage draft→published) |
-| Usage | `GET /accounts/{id}/usage` |
+| Usage, audit | `GET /accounts/{id}/usage`, `GET /accounts/{id}/audit` |
+| Webhooks | `GET/PUT/DELETE /accounts/{id}/webhook`, `POST …/webhook/secret`, `DELETE …/webhook/secret/previous`, `POST …/webhook/test`, `GET …/webhook/deliveries` |
+| Lexique des médecins | `GET /practitioner-domains`, `GET/POST /accounts/{id}/practitioner-terms`, `POST …/{term_id}/validate` · `…/reject`, `GET /accounts/{id}/practitioners/stats` |
+| Comité médical | `GET /committee`, `POST/PATCH /committee/members…`, `GET /committee/referentiels/{ref}`, `POST …/decisions` |
 
 ### 5.4 Ops
 | Méthode | Chemin | Rôle |
 |---------|--------|------|
 | GET | `/health` | `{"status":"ok"}` (exempté du rate-limit) |
-| GET | `/metrics` | Snapshot d'observabilité (agrégats, **sans PHI**) |
+| GET | `/metrics` | Snapshot d'observabilité (agrégats, **sans PHI**) — **jeton Admin requis** |
 
 ### 5.5 Codes d'erreur
 | Code | Sens |
@@ -268,13 +332,29 @@ Codes de fermeture : `4401` jeton invalide/expiré/rejoué · `4403` origine ref
 `Confidence` : `CONFIANT`, `INCERTAIN`, `MANQUANT`.
 
 ### 6.2 Tables (SQLAlchemy) & migrations
-Tables : `accounts`, `api_keys`, `form_definitions`, `live_sessions`, `usage_records`.
+Tables : `accounts`, `api_keys`, `form_definitions`, `live_sessions`, `usage_records`,
+`audit_events`, `webhook_endpoints`, `webhook_deliveries`, `practitioner_terms`,
+`committee_members`, `committee_decisions`.
 - `api_keys.key_hash` unique ; `form_definitions` unique `(account_id, form_id, version)`.
 - **Aucune colonne clinique** (test d'audit garde-fou).
 
-Migrations Alembic (`backend/migrations/versions`) :
-1. `41c43edd76dc` — schéma initial (5 tables + index + contraintes).
-2. `70002aa1f713` — ajoute `accounts.allowed_origins` (JSON).
+Migrations Alembic (`backend/migrations/versions`), dans l'ordre :
+
+| Révision | Contenu |
+|----------|---------|
+| `41c43edd76dc` | schéma initial (5 tables, index, contraintes) |
+| `70002aa1f713` | `accounts.allowed_origins` |
+| `a3f9c2d41b07` | webhooks : points de livraison (secret chiffré) et journal (EPIC 16) |
+| `b8e41d7c9a20` | lexique propre à chaque médecin, pseudonyme, compteurs (INNO-19.2) |
+| `c5d2a9e7f314` | mode de l'agent par session : guide, ambiant, dictée (PROD-23.1) |
+| `d7a3e1b5c829` | voix choisie par la plateforme pour la session (API-24.1) |
+| `e4b8c2f6a173` | quotas par plateforme et journal d'audit (API-24.2) |
+| `f1c9d3a7b265` | clés et sessions sandbox (API-24.3) |
+| `a2d6e8f4c917` | consommation des sessions : ouverture, fin, secondes d'audio (API-24.6) |
+| `b7f3c1d9e482` | consentement du patient en mode ambiant (OPS-25.1) |
+| `c3e8a5b2d716` | comité médical : médecins et avis sur les référentiels (OPS-25.4) — **head** |
+
+`alembic check` : aucun écart entre modèles et migrations (vérifié le 2026-12-18).
 
 ---
 
@@ -321,7 +401,19 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 | `CORS_ORIGINS` | `[]` | Origines autorisées (JSON) |
 | `SESSION_TOKEN_TTL_SECONDS` | `60` | Durée du jeton éphémère |
 | `RESULT_RETENTION_SECONDS` | `600` | Rétention du formulaire final (PHI) |
-| `MAX_USER_TURNS` | `20` | Garde-fou anti-boucle (la conversation continue après complétion : récap + validation vocale) |
+| `MAX_USER_TURNS` | `20` | Plancher du plafond de tours en collecte |
+| `TURNS_PER_FIELD` | `3` | Plafond relevé à `TURNS_PER_FIELD × nombre de champs` pour les longs formulaires |
+| `MAX_RECAP_TURNS` | `6` | Réponses sans validation ni correction au récap avant clôture `non_valide` |
+| `ECHO_GUARD_TAIL_S` | `1.5` | Fenêtre après la fin de parole de l'agent où un texte capté est comparé à ses mots (0 = garde désactivée) |
+| `TTS_ENGINES` | `{}` | Moteurs TTS nommés (JSON), ex. `{"chatterbox": "http://127.0.0.1:5100"}` |
+| `VOICES` / `DEFAULT_VOICE` | `awa` | Catalogue des voix exposées (`/v1/voices`) et voix par défaut |
+| `LOG_TRANSCRIPTS` | `false` | Dev : écrit chaque réplique dans les journaux. **Refusé avec `REAL_PATIENT_DATA=true`** |
+| `REAL_PATIENT_DATA` | `false` | Instance en données réelles : impose une région d'hébergement autorisée, refuse le stub et `LOG_TRANSCRIPTS` |
+| `WS_MAX_FRAME_BYTES` | `256000` | Trame audio maximale (≈ 8 s à 16 kHz) ; au-delà, fermeture `1009` (0 = sans limite) |
+| `WS_AUDIO_RATE_FACTOR` | `2.0` | Débit audio toléré en multiple du temps réel (+ 10 s d'avance) ; au-delà, `1008` (0 = sans limite) |
+| `LIVE_SESSION_MAX_SECONDS` | `3600` | Durée maximale d'une session live ; au-delà, `1008` (0 = sans limite) |
+| `WEBHOOK_ALLOW_PRIVATE_NETWORKS` | `false` | Webhooks vers des adresses non publiques (10/8, 192.168/16, Tailscale…) : **on-premise uniquement** |
+| `LOG_LEVEL` | `INFO` | Niveau des journaux. Même en `DEBUG`, aucun texte dicté ni réplique n'est écrit |
 
 ---
 
@@ -338,6 +430,14 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
   middlewares. `/health` exempté.
 - **Anti-rejeu** du jeton live via `jti` (usage unique). ⚠️ Le garde de rejeu et le result store
   sont **en mémoire** : un déploiement multi-worker nécessite un backend Redis partagé.
+- **Webhooks** : HTTPS obligatoire, redirections non suivies, signature HMAC ; boucle locale,
+  lien local (métadonnées cloud) et multicast toujours refusés ; adresses non publiques refusées
+  sauf `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` (on-premise).
+- **Flux audio borné** : taille de trame, débit (× temps réel) et durée de session plafonnés
+  (§5.2) : un client ne peut pas faire tourner le GPU sans limite.
+- **Images Docker non-root** (backend, Piper, STT : utilisateur `djeli`, uid 10001) ; Piper
+  épinglé ; frontend construit avec `npm ci`.
+- Revue détaillée et risques acceptés : `docs/SECURITE_REVUE_PRE_PENTEST.md`.
 
 ---
 
@@ -349,7 +449,11 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 - **Piper (TTS) auto-hébergé.** ⚠️ **Ollama Cloud** (agent + extraction) est un **service tiers** :
   le transcript envoyé pour l'extraction transite par `ollama.com`. À arbitrer pour les données de
   santé (revenir à un Ollama auto-hébergé si aucun envoi tiers n'est acceptable).
-- **Logs JSON sans contenu clinique** ; `/metrics` = agrégats uniquement (test d'audit garde-fou).
+- **Logs JSON sans contenu clinique**, y compris en `LOG_LEVEL=DEBUG` (longueurs seulement) ;
+  le seul journal du texte dicté est `LOG_TRANSCRIPTS=true`, refusé en données réelles.
+  `/metrics` = agrégats uniquement (test d'audit garde-fou).
+- **GPU Novita (Californie)** : données fictives uniquement ; `REAL_PATIENT_DATA=true` y est
+  refusé par la région de traitement.
 
 ---
 
@@ -370,6 +474,10 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 - Couverture : clean-archi (garde-fou AST), sécurité/jetons, admin CRUD, form builder,
   orchestrateur live, extraction, segmenteur, adapters STT/TTS.
 - Front : `cd frontend && npm run build` (tsc + vite).
+- État au 2026-12-18 : **699 tests** backend verts, `ruff check` propre (règles E4/E7/E9/F
+  figées dans `pyproject.toml`), `pip-audit` et `npm audit` sans vulnérabilité.
+- Contrôles de dépendances : `.venv\Scripts\python.exe -m pip_audit` · `npm audit --omit=dev` ;
+  après une mise à jour, régénérer le lock (`scripts\lock_deps.py`).
 
 ---
 
@@ -379,20 +487,26 @@ Copier `.env.example` → `.env`. Voir aussi `backend/.env.example`.
 voice-to-form/
 ├─ backend/                 # API FastAPI (clean architecture)
 │  ├─ app/{domain,application,infrastructure,interface}
-│  ├─ migrations/           # Alembic (2 révisions)
+│  ├─ migrations/           # Alembic (11 révisions)
 │  ├─ scripts/              # hash_password.py, seed_dev.py, lock_deps.py
 │  ├─ tests/                # pytest
 │  └─ Dockerfile
 ├─ frontend/                # Admin React + TS (Vite) → nginx  (Dockerfile)
 ├─ piper-server/            # TTS Piper (HTTP)                 (Dockerfile)
+├─ chatterbox-server/       # TTS voix clonée (GPU, optionnel, même contrat que Piper)
+├─ stt-server/              # STT faster-whisper (WebSocket)  (Dockerfile)
 ├─ sdk/                     # SDK Python + TypeScript + doc intégration
+├─ deploy/onprem/           # déploiement en établissement (compose + .env.example)
 ├─ infra/Caddyfile          # reverse-proxy TLS (prod)
+├─ infra/gpu/               # llama-server Qwen3-Omni (GPU) + tunnel
+├─ docs/                    # revue sécurité, études, archives
 ├─ voices/                  # voix Piper .onnx (montée en volume)
 ├─ docker-compose.yml       # profils dev / voice / prod
 ├─ .env.example             # configuration (copier en .env)
-├─ ARCHITECTURE.md · RUNBOOK.md · BACKLOG.md · README.md · DOCUMENTATION_TECHNIQUE.md
-└─ app/                     # ⚠️ v1 turn-based (archive, non déployé)
+├─ scripts/deploy_voice.sh  # copie des voix .onnx vers le serveur
+└─ ARCHITECTURE.md · RUNBOOK.md · BACKLOG.md · README.md · DEV_LOCAL.md · DOCUMENTATION_TECHNIQUE.md
 ```
 
-> Le dossier racine **`app/`** est l'ancien pipeline v1 (turn-based Whisper→LLM→Piper) conservé
-> pour archive. Le service déployé est **`backend/app/`**. Ne pas les confondre.
+> L'ancien pipeline v1 (turn-based Whisper→LLM→Piper, dossiers racine `app/` et `tests/`) a
+> été retiré du dépôt le 2026-12-18 ; il reste dans l'historique git (commit `35ae562` et
+> antérieurs). Son backlog est archivé : `docs/BACKLOG_v1_voice_to_form_archive.md`.

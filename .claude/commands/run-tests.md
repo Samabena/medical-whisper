@@ -1,30 +1,22 @@
-Lance la suite de tests pytest pour **voice-to-form**.
+Lance la suite de tests pytest du backend **voice-to-form** (Djeli).
+
+Toujours depuis `backend/`, avec le Python du venv : `.venv\Scripts\python.exe -m pytest …`
+(jamais le `python` global, qui n'a pas les dépendances).
 
 ## Argument `$ARGUMENTS` (optionnel)
 
-| Valeur         | Comportement                                              |
-|----------------|-----------------------------------------------------------|
-| *(vide)*       | Tests unitaires uniquement (sans marqueur `integration`)  |
-| `unit`         | Idem vide                                                 |
-| `integration`  | Tests d'intégration uniquement (services réels requis)    |
-| `all`          | Tous les tests                                            |
-| `<TICKET-ID>`  | Fichier de test lié au ticket (ex : `CORE-1` → `tests/test_extraction.py` selon le mapping) |
+| Valeur | Commande |
+|--------|----------|
+| *(vide)* ou `unit` | `.venv\Scripts\python.exe -m pytest` (les tests `integration` sont exclus par défaut) |
+| `integration` | `.venv\Scripts\python.exe -m pytest -m integration` (services réels requis) |
+| `all` | `.venv\Scripts\python.exe -m pytest -m "integration or not integration"` |
+| `front` | dans `frontend/` : `npm run build` (tsc + vite, application et widget) |
+| un nom de fichier ou un mot-clé | `.venv\Scripts\python.exe -m pytest tests/<fichier>` ou `-k <mot>` |
 
-## Mapping ticket → fichier de test
+## Résumé
 
-| Ticket(s)              | Fichier                         |
-|------------------------|---------------------------------|
-| INFRA-1                | `tests/test_health.py`          |
-| FORM-1, FORM-2, FORM-3 | `tests/test_forms_catalog.py`   |
-| STW-1                  | `tests/test_extraction.py`      |
-| CLAR-1, CLAR-2         | `tests/test_clarification.py`   |
-| SESS-1 à SESS-4        | `tests/test_session_flow.py`    |
+Sous PowerShell, la ligne de résumé de pytest est masquée : ajouter
+`--junitxml=$env:TEMP\v2f_junit.xml`, puis lire `tests`, `failures`, `errors` et `skipped`
+dans ce fichier, et lister les tests en échec.
 
-## Commandes à lancer
-
-- Unitaires : `pytest tests/ -m "not integration" -v`
-- Intégration : `pytest tests/ -m integration -v`
-- Tout : `pytest tests/ -v`
-- Fichier ciblé : `pytest tests/<fichier> -v`
-
-Affiche un résumé : nombre passés / échoués / skippés, et la commande exacte utilisée.
+Affiche : nombre passés / échoués / skippés, et la commande exacte utilisée.

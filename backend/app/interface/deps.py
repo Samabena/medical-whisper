@@ -167,7 +167,9 @@ def webhook_queue() -> WebhookQueuePort:
 def webhook_sender() -> WebhookSenderPort:
     from app.infrastructure.webhooks.sender import HttpxWebhookSender
 
-    return HttpxWebhookSender()
+    return HttpxWebhookSender(
+        allow_private_networks=get_settings().webhook_allow_private_networks
+    )
 
 
 @lru_cache

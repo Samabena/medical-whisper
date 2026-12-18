@@ -140,6 +140,7 @@ class RunLiveDialogue:
         *,
         turns_per_field: int = 0,
         max_recap_turns: int = 6,
+        log_transcripts: bool = False,
         speculative_trigger: bool = False,
         barge_in: bool = False,
         barge_in_rms: float = 900.0,
@@ -171,6 +172,8 @@ class RunLiveDialogue:
         # Récapitulatif : le plafond global ne s'y applique PAS (le médecin doit toujours
         # pouvoir valider) ; seuls les tours sans correction ni validation sont comptés.
         self._max_recap_turns = max_recap_turns
+        # Diagnostic de développement (données fictives) : paroles écrites dans les journaux.
+        self._log_transcripts = log_transcripts
         self._metrics = metrics
         # Leviers de latence (LIVE-7.4), désactivés par défaut — câblés depuis la config.
         self._speculative = speculative_trigger
@@ -731,12 +734,16 @@ class RunLiveDialogue:
             # Fil de preuve (PROD-23.2) : moment du tour, en secondes depuis l'ouverture.
             turn_at[turns["n"]] = round(time.monotonic() - session_t0, 1)
 
-        async def process_user(text: str, *, count_turn: bool = True) -> None:
+        async def process_user(
+            text: str, *, count_turn: bool = True, doubtful: bool = False
+        ) -> None:
             """Sérialise les tours (voix et texte arrivent par deux boucles concurrentes)."""
             async with turn_lock:
-                await _process_user(text, count_turn=count_turn)
+                await _process_user(text, count_turn=count_turn, doubtful=doubtful)
 
-        async def _process_user(text: str, *, count_turn: bool = True) -> None:
+        async def _process_user(
+            text: str, *, count_turn: bool = True, doubtful: bool = False
+        ) -> None:
             """Extrait, émet `form_state`, fait avancer la machine à états.
 
             `count_turn=False` pour une passe **spéculative** (sur partiel stable) : on
@@ -847,6 +854,12 @@ class RunLiveDialogue:
                 )
                 # Une passe spéculative anticipe le tour à venir (le final le refera).
                 tag_source_turn(avant, state, turns["n"] if count_turn else turns["n"] + 1)
+                if doubtful and count_turn:
+                    # Transcription suspecte (lexique récité, voix de l'agent mêlée) : ce
+                    # qu'elle apporte n'est jamais « confiant » ; le médecin le confirmera.
+                    for nom, fv in list(state.values.items()):
+                        if fv.source_turn == turns["n"] and fv.confiance is Confidence.CONFIANT:
+                            state.values[nom] = replace(fv, confiance=Confidence.INCERTAIN)
                 await conn.send_json({"type": "form_state", "state": form_state_to_dict(state)})
                 # Dernier état publié, et non `avant` : une passe spéculative a pu déjà
                 # remplir le champ, sa question serait alors oubliée.
@@ -1060,6 +1073,12 @@ class RunLiveDialogue:
                         await conn.send_json({"type": "metrics", **budget})
                     await play(ev.data)
                 elif isinstance(ev, Transcript):
+                    if self._log_transcripts and (ev.is_final or ev.speaker == "agent"):
+                        logger.info(
+                            "[dev] tour %d %s%s : %r", turns["n"], ev.speaker,
+                            " (pendant que l'agent parle)" if ev.speaker == "user" and audible()
+                            else "", ev.text,
+                        )
                     await conn.send_json(
                         {"type": "transcript", "speaker": ev.speaker, "text": ev.text, "final": ev.is_final}
                     )
@@ -1084,7 +1103,7 @@ class RunLiveDialogue:
                         user_voice["partial"] = not ev.is_final
                         if ev.is_final and ev.text.strip():
                             last_partial["text"] = ""
-                            await process_user(ev.text)
+                            await process_user(ev.text, doubtful=ev.doubtful)
                             if done.is_set():
                                 return
                         elif ev.stable and ev.text.strip():

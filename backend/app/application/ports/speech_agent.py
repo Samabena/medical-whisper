@@ -42,6 +42,8 @@ class Transcript:
     speaker: Speaker
     is_final: bool = False
     stable: bool = False
+    # Transcription utilisateur suspecte : les valeurs qu'elle apporte restent « incertain ».
+    doubtful: bool = False
 
 
 @dataclass(frozen=True)

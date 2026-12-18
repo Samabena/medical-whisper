@@ -22,6 +22,8 @@ dependencies = [
     # Silero VAD (EPIC 14, SPEECH_AGENT=omni) : modèle ONNX embarqué, CPU.
     "onnxruntime>=1.17",
     "numpy>=1.26",
+    # audioop (rééchantillonnage) est retiré de la stdlib en 3.13 : remplaçant à l'identique.
+    "audioop-lts>=0.2; python_version >= '3.13'",
 ]
 
 [project.optional-dependencies]
@@ -42,10 +44,16 @@ markers = [
     "integration: tests nécessitant des services réels (GPU/LLM) — skippés par défaut",
 ]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["build", "bench/data", "bench/out"]
+
+[tool.ruff.lint]
+# Règles figées : ruff 0.17 a élargi son jeu par défaut (style UP/I/SIM), hors périmètre.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.black]
 line-length = 100

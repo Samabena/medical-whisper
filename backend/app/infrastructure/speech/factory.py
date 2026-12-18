@@ -56,6 +56,7 @@ def _build_sandwich(settings: Settings) -> SpeechAgentPort:
         fillers=tuple(settings.fillers),
         filler_delay_ms=settings.filler_delay_ms,
         turn_hold_ms=settings.turn_hold_ms,
+        echo_tail_s=settings.echo_guard_tail_s,
     )
 
 
@@ -108,6 +109,7 @@ def _build_omni(settings: Settings) -> SpeechAgentPort:
         fillers=tuple(settings.fillers),
         filler_delay_ms=settings.filler_delay_ms,
         turn_hold_ms=settings.turn_hold_ms,
+        echo_tail_s=settings.echo_guard_tail_s,
     )
 
 

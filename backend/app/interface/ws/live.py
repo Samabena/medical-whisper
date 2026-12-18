@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, WebSocket
@@ -40,12 +42,47 @@ WS_FORBIDDEN = 4403
 WS_NOT_FOUND = 4404
 
 
+WS_POLICY = 1008  # violation de politique (RFC 6455)
+WS_TOO_BIG = 1009
+
+
+@dataclass(frozen=True)
+class AudioLimits:
+    """Garde-fous contre un client qui inonde le serveur (audit du 2026-12-18).
+
+    Chaque trame audio passe par la VAD puis Omni (GPU) : sans plafond, un client pourrait
+    envoyer des heures d'audio en quelques secondes, ou garder une session ouverte sans fin.
+    0 désactive le contrôle correspondant."""
+
+    bytes_per_s: int = 32_000  # PCM16 mono à 16 kHz
+    max_frame_bytes: int = 256_000
+    rate_factor: float = 2.0  # débit toléré, en multiple du temps réel…
+    burst_s: float = 10.0  # …plus une avance fixe (tampon du navigateur à la reprise)
+    max_session_s: float = 3600.0
+
+
 class StarletteClientConnection:
     """Adapter du WebSocket Starlette vers le port `ClientConnection`."""
 
-    def __init__(self, ws: WebSocket) -> None:
+    def __init__(
+        self, ws: WebSocket, limits: AudioLimits | None = None, clock=time.monotonic
+    ) -> None:
         self._ws = ws
+        self._limits = limits or AudioLimits()
+        self._clock = clock
+        self._debut = clock()
         self.audio_bytes = 0  # API-24.6 : volume d'audio reçu (compté, jamais gardé)
+
+    def _violation(self, n: int) -> tuple[int, str] | None:
+        lim, ecoule = self._limits, self._clock() - self._debut
+        if lim.max_session_s and ecoule > lim.max_session_s:
+            return WS_POLICY, f"durée maximale de session atteinte ({lim.max_session_s:.0f} s)"
+        if lim.max_frame_bytes and n > lim.max_frame_bytes:
+            return WS_TOO_BIG, f"trame audio trop grosse ({n} octets)"
+        permis = (ecoule * lim.rate_factor + lim.burst_s) * lim.bytes_per_s
+        if lim.rate_factor and self.audio_bytes > permis:
+            return WS_POLICY, "audio envoyé plus vite que le temps réel"
+        return None
 
     async def receive(self) -> ClientMessage:
         msg = await self._ws.receive()
@@ -53,6 +90,14 @@ class StarletteClientConnection:
             return Closed()
         if msg.get("bytes") is not None:
             self.audio_bytes += len(msg["bytes"])
+            refus = self._violation(len(msg["bytes"]))
+            if refus is not None:
+                logger.warning("Session WebSocket fermée : %s", refus[1])
+                try:
+                    await self._ws.close(refus[0])
+                except Exception:  # noqa: BLE001 - déjà fermée
+                    pass
+                return Closed()
             return AudioFrame(msg["bytes"])
         if msg.get("text") is not None:
             try:
@@ -167,7 +212,12 @@ async def live(
     )
     metrics.incr("ws_connections")
 
-    conn = StarletteClientConnection(websocket)
+    conn = StarletteClientConnection(websocket, AudioLimits(
+        bytes_per_s=2 * config.client_audio_sample_rate,
+        max_frame_bytes=config.ws_max_frame_bytes,
+        rate_factor=config.ws_audio_rate_factor,
+        max_session_s=config.live_session_max_seconds,
+    ))
     uc = RunLiveDialogue(
         extractor,
         results,
@@ -176,6 +226,7 @@ async def live(
         metrics=metrics,
         turns_per_field=config.turns_per_field,
         max_recap_turns=config.max_recap_turns,
+        log_transcripts=config.log_transcripts,
         speculative_trigger=config.speculative_trigger,
         barge_in=config.barge_in,
         barge_in_rms=config.barge_in_rms_threshold,

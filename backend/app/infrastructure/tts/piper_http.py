@@ -15,7 +15,7 @@ Aucune donnée de santé persistée : l'audio est lu en mémoire et jamais écri
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator
 
 import httpx
@@ -25,15 +25,28 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class PiperHttpTts:
-    """Synthèse Piper via un serveur HTTP dédié (service Docker `piper`)."""
+    """Synthèse Piper via un serveur HTTP dédié (service Docker `piper`).
+
+    `engines` : autres serveurs au même contrat (ex. Chatterbox sur GPU), choisis par la
+    voix : « chatterbox:femme40 » → POST {engines["chatterbox"]}/stream, voice="femme40".
+    Une voix sans préfixe connu (chemin .onnx, même « C:/… ») va au serveur Piper.
+    """
 
     url: str  # ex. http://piper:5000
     voice: str = ""  # voix par défaut (le serveur en a une aussi) ; surchargée par `voix`
     timeout_s: float = 30.0
+    engines: dict[str, str] = field(default_factory=dict)
+
+    def _cible(self, voix: str) -> tuple[str, str]:
+        """(URL du serveur, voix à lui transmettre) pour cette voix."""
+        modele = voix or self.voice  # vide ⇒ le serveur utilise sa voix par défaut
+        moteur, sep, nom = modele.partition(":")
+        if sep and moteur in self.engines:
+            return self.engines[moteur].rstrip("/"), nom
+        return self.url.rstrip("/"), modele
 
     async def synthetiser(self, texte: str, voix: str) -> bytes:
-        modele = voix or self.voice  # vide ⇒ le serveur utilise sa voix par défaut
-        base = self.url.rstrip("/")
+        base, modele = self._cible(voix)
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
             resp = await client.post(
                 f"{base}/synthesize",
@@ -49,8 +62,7 @@ class PiperHttpTts:
 
         Garantit des chunks de taille **paire** (échantillons 16 bits entiers) en reportant
         un éventuel octet orphelin d'un chunk réseau sur le suivant."""
-        modele = voix or self.voice
-        base = self.url.rstrip("/")
+        base, modele = self._cible(voix)
         async with httpx.AsyncClient(timeout=self.timeout_s) as client:
             async with client.stream(
                 "POST", f"{base}/stream", json={"text": texte, "voice": modele}

@@ -24,7 +24,7 @@ from app.infrastructure.speech.stub_agent import ScriptedTurn, StubSpeechAgent
 from tests.fakes import InMemorySessionRepo
 from tests.test_orchestrator import FakeConnection
 
-C, I = Confidence.CONFIANT, Confidence.INCERTAIN
+C, I = Confidence.CONFIANT, Confidence.INCERTAIN  # noqa: E741
 
 
 def _form() -> FormDefinition:

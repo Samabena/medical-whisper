@@ -126,7 +126,17 @@ docker compose ps                    # tous les services « healthy »
 | Modèle LLM | Ollama Cloud (`OLLAMA_MODEL` dans `.env`) — rien à `pull` localement |
 | Hash mot de passe admin | `cd backend && python scripts/hash_password.py "nouveau"` |
 | Rotation `JWT_SECRET` | changer `.env` + redéployer → invalide sessions admin et jetons live en cours |
-| Métriques latence | `curl https://$DOMAIN/metrics` |
+| Métriques latence | `curl -H "Authorization: Bearer $JETON_ADMIN" https://$DOMAIN/metrics` (jeton Admin requis) |
+| Audit des dépendances | `cd backend && .venv/Scripts/python -m pip_audit` · `cd frontend && npm audit --omit=dev` |
+| Mise à jour des dépendances | `pip install --upgrade …` puis `python scripts/lock_deps.py` et la suite de tests ; front : `npm install <paquet>@latest` puis `npm run build` |
+
+### Montée de version du 2026-12-18 (images non-root)
+Les images backend, Piper et STT tournent désormais sous l'utilisateur `djeli` (uid 10001).
+Un volume `whisper_models` **déjà créé** appartient à root : le STT ne pourrait plus y écrire.
+Une seule fois, avant de relancer :
+```bash
+docker compose --profile stt run --rm -u root --entrypoint chown stt -R 10001 /models
+```
 
 ---
 
@@ -147,7 +157,8 @@ docker compose ps                    # tous les services « healthy »
 - Le **formulaire final** est purgé après `RESULT_RETENTION_SECONDS` (défaut 600 s).
 - Piper (TTS) est auto-hébergé. ⚠️ **Ollama Cloud** (agent + extraction) est un **tiers** : le
   transcript transite par `ollama.com`. Pour « aucun envoi tiers », repasser à un Ollama auto-hébergé.
-- Logs **sans** contenu clinique. Métriques = agrégats uniquement.
+- Logs **sans** contenu clinique, même en `LOG_LEVEL=DEBUG`. Métriques = agrégats uniquement.
+- `LOG_TRANSCRIPTS=true` (diagnostic de dev) est refusé au démarrage avec `REAL_PATIENT_DATA=true`.
 
 ---
 
@@ -158,6 +169,9 @@ docker compose ps                    # tous les services « healthy »
 | 401 sur `/admin/api/*` | jeton expiré → se reconnecter ; vérifier `ADMIN_PASSWORD(_HASH)` |
 | WS `/v1/live` fermé 4401 | jeton éphémère expiré/rejoué → recréer une session |
 | WS fermé 4403 | `Origin` non autorisé → ajouter au `allowed_origins` du compte ou `CORS_ORIGINS` |
+| WS fermé 1008 / 1009 | client trop rapide, trame trop grosse ou session > 1 h : journal « Session WebSocket fermée : … » ; réglages `WS_*`, `LIVE_SESSION_MAX_SECONDS` |
+| Webhook « adresse de destination interdite » | URL vers une adresse non publique : normal en SaaS ; en on-premise, `WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` |
+| Formulaire rempli sans que personne ne parle | Omni invente sur du bruit ou la voix de l'agent : casque, puis `LOG_TRANSCRIPTS=true` (dev) pour voir ce qu'il a entendu |
 | Agent muet (pas de voix) | service `piper` down ? `docker compose logs piper` ; `PIPER_URL` correct ? voix montée ? |
 | STT ne transcrit rien | serveur en ligne joignable ? `WHISPERLIVE_URL=ws://srv-team-ia:9300` ? `STT_BACKEND=whisperlive` ? |
 | Formulaire jamais rempli | `EXTRACTOR_BACKEND=ollama` ? `OLLAMA_HOST`/`OLLAMA_API_KEY` valides ? Sinon backend `null` |

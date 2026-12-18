@@ -32,7 +32,7 @@ from app.infrastructure.results.memory_store import InMemorySessionResultStore
 from app.infrastructure.speech.stub_agent import StubSpeechAgent
 from app.interface import deps
 from app.interface.main import create_app
-from tests.fakes import InMemoryAccountRepo, InMemoryPractitionerTermRepo, InMemorySessionRepo
+from tests.fakes import InMemoryPractitionerTermRepo, InMemorySessionRepo
 from tests.test_orchestrator import FakeConnection
 
 NOM = FormField("nom_patient", "Nom du patient", FieldType.STRING, required=True)

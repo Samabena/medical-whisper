@@ -14,6 +14,8 @@ os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password")
 # Les tests ne dépendent pas du backend/.env du poste : une allowlist CORS locale
 # (ex. la console sur localhost:5173) ferait refuser le WebSocket de test (4403).
 os.environ["CORS_ORIGINS"] = "[]"
+# Idem pour le diagnostic de dev (refusé avec REAL_PATIENT_DATA, testé dans test_hosting).
+os.environ["LOG_TRANSCRIPTS"] = "false"
 
 
 @pytest.fixture

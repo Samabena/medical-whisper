@@ -1,79 +1,101 @@
-# Mode DEV local — tester le rendu et le résultat sans GPU
+# Lancer Djeli sur un poste de développement
 
-PersonaPlex-7B (speech-to-speech, base Moshi) exige un GPU A100/H100 : **impossible en
-local** sur une machine sans GPU NVIDIA. Ce mode dev le remplace par un **LLM texte via
-Ollama** qui (a) joue l'agent conversationnel selon la persona et (b) extrait les champs
-du formulaire. On teste ainsi *qualité du dialogue + remplissage + résultat final* en
-local, sans Docker ni GPU.
+Trois façons de faire tourner la plateforme en local, de la plus simple à la plus réaliste :
 
-## Prérequis
+| Mode | `SPEECH_AGENT` | Ce qu'il faut | Pour tester |
+|------|----------------|---------------|-------------|
+| Stub | `stub` | rien | interface, API, webhooks, statuts (dialogue scripté) |
+| Omni | `omni` | GPU Novita (llama-server Qwen3-Omni) + Piper local | le vrai dialogue vocal |
+| Sandwich | `sandwich` | serveur STT + Ollama Cloud + Piper | la variante sans GPU |
 
-- **Ollama Cloud** : une clé API (`OLLAMA_API_KEY`) avec `OLLAMA_HOST=https://ollama.com`.
-  Modèle par défaut : `gpt-oss:120b-cloud` (dialogue **et** extraction). Vérifié OK ;
-  `qwen3.5:cloud`/`cogito` nécessitent un abonnement / sont retirés.
-  *Alternative :* un Ollama local (`ollama signin`) avec `OLLAMA_HOST=http://localhost:11434`
-  relaie aussi vers le cloud sans clé.
-- **Backend** : venv `backend/.venv` (déjà présent). **Front** : `frontend/` (Node 24).
+Données fictives uniquement : le GPU de test (Novita) est en Californie.
 
-> 💡 **Reconstruire l'env backend** (déps figées). Toujours lancer pytest/uvicorn via
-> `.venv\Scripts\python.exe` — *pas* le `python` global, qui n'a pas les déps.
-> ```bash
-> cd backend
-> python -m venv .venv                              # si absent
-> .venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-> .venv\Scripts\python.exe -m pip install -e . --no-deps
-> ```
-> Régénérer le lock après une mise à jour de déps : `.venv\Scripts\python.exe scripts\lock_deps.py`
+## Installer (une fois)
 
-> ⚠️ `gpt-oss` n'applique pas strictement le `format=schema` d'Ollama et enrobe parfois
-> le JSON dans un bloc ```` ```json ````. L'extracteur a été rendu tolérant (parsing
-> robuste). Pour un JSON strictement contraint en prod, préférer un Ollama auto-hébergé
-> avec un modèle qui supporte les sorties structurées (ex. `llama3.1`).
-
-## Configuration
-
-Tout est déjà dans `backend/.env` (créé pour ce mode) :
-
-```
-DATABASE_URL=sqlite+aiosqlite:///./dev.db   # pas de Postgres requis
-SPEECH_AGENT=llm                            # agent conversationnel LLM
-EXTRACTOR_BACKEND=ollama                     # remplissage réel du formulaire
-OLLAMA_HOST=https://ollama.com               # Ollama Cloud (clé API)
-OLLAMA_MODEL=gpt-oss:120b-cloud
-OLLAMA_API_KEY=<clé Ollama Cloud>
-```
-
-## Lancer (3 terminaux)
-
-```bash
-# 1) Seed : crée la base SQLite + un compte + un formulaire publié + une clé API
+```powershell
 cd backend
-.venv\Scripts\python.exe scripts\seed_dev.py     # imprime la CLÉ API à coller
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+.venv\Scripts\python.exe -m pip install -e . --no-deps
+.venv\Scripts\python.exe scripts\seed_dev.py      # base SQLite + compte + formulaires + CLÉ API
 
-# 2) Backend (API + WebSocket live)
-.venv\Scripts\python.exe -m uvicorn app.interface.main:app --ws websockets-sansio --reload --port 8000
+cd ..\frontend
+npm ci
+```
 
-# 3) Frontend (console de test)
+Toujours lancer pytest et uvicorn avec `.venv\Scripts\python.exe`, jamais le `python` global.
+Après une mise à jour de dépendances : `.venv\Scripts\python.exe scripts\lock_deps.py`.
+
+## Lancer
+
+```powershell
+# Backend (API + WebSocket live). --ws websockets-sansio : sans lui, la session est coupée (1011)
+# quand un pong et de l'audio partent en même temps vers un client lent.
+cd backend
+.venv\Scripts\python.exe -m uvicorn app.interface.main:app --ws websockets-sansio --port 8000
+
+# Frontend
 cd frontend
-npm install        # première fois seulement
 npm run dev        # http://localhost:5173
 ```
 
-## Tester
+Pages : `/demo` (démo publique, clé API du seed), `/dev` (portail développeurs), `/docs`
+(guide d'intégration), `/m` (mobile), `/` (Admin : `admin@local` et le mot de passe de
+`backend/.env`).
 
-1. Ouvre http://localhost:5173, connecte-toi (**admin@local / admin1234**).
-2. Va sur **Console de test live**.
-3. Colle la **clé API** imprimée par le seed → **Charger** → choisis *Consultation médicale*.
-4. **Démarrer** : l'agent salue et pose sa première question.
-5. **Tape** ce que dirait le médecin (ex. « Le patient s'appelle Jean Dupont, 54 ans,
-   il consulte pour une migraine sévère, c'est urgent »). À chaque tour :
-   - l'**agent répond** une question contextuelle (qualité du dialogue),
-   - le **formulaire se remplit** en direct (champs + niveau de confiance),
-   - quand tous les champs requis sont « confiant », la session se **clôture** et le
-     **résultat final** s'affiche.
+## Mode Omni (vrai dialogue vocal)
 
-## Remettre en stub / prod
+1. **GPU** : l'instance Novita doit être allumée et llama-server lancé (`infra/gpu/README.md`).
+2. **Tunnel** vers llama-server : `127.0.0.1:8080` → port 8080 de l'instance.
+3. **Piper** en local :
+   ```powershell
+   $env:PIPER_VOICE="C:\…\voice-to-form\backend\voices\fr_FR-siwis-medium.onnx"
+   backend\.venv\Scripts\python.exe piper-server\server.py --host 127.0.0.1 --port 5000
+   ```
+4. **`backend/.env`** :
+   ```
+   SPEECH_AGENT=omni
+   AGENT_BACKEND=openai_compat
+   EXTRACTOR_BACKEND=openai_compat
+   LLM_URL=http://127.0.0.1:8080/v1
+   LLM_API_KEY=<clé de llama-server>
+   TTS_BACKEND=piper_http
+   PIPER_URL=http://127.0.0.1:5000
+   CORS_ORIGINS=["http://localhost:5173"]
+   ```
+5. Vérifier : `curl http://127.0.0.1:8080/health` puis `/demo` → **Démarrer avec le micro**.
 
-- Dialogue scripté déterministe (offline total) : `SPEECH_AGENT=stub`, `EXTRACTOR_BACKEND=null`.
-- Vocal réel : `SPEECH_AGENT=sandwich`, `STT_BACKEND=whisperlive`,
-  `WHISPERLIVE_URL=ws://srv-team-ia:9300` (serveur STT en ligne de l'équipe).
+**Utilisez un casque.** Avec des haut-parleurs, le micro reprend la voix de l'agent : le
+filtre anti-écho en écarte l'essentiel, mais Omni peut encore « entendre » des phrases que
+personne n'a dites.
+
+Pour comprendre ce qu'Omni a entendu : `LOG_TRANSCRIPTS=true` écrit chaque réplique dans le
+journal du backend (`[dev] tour N user : …`). Refusé avec `REAL_PATIENT_DATA=true`.
+
+Voix clonée (optionnelle) : serveur `chatterbox-server/` sur le GPU, tunnel sur le port 5100,
+puis `TTS_ENGINES={"chatterbox": "http://127.0.0.1:5100"}` et une voix `"tts":
+"chatterbox:femme40"` dans `VOICES`.
+
+## Mode sandwich (sans GPU)
+
+```
+SPEECH_AGENT=sandwich
+STT_BACKEND=whisperlive
+WHISPERLIVE_URL=ws://127.0.0.1:9300      # docker compose --profile stt up
+AGENT_BACKEND=ollama
+EXTRACTOR_BACKEND=ollama
+OLLAMA_HOST=https://ollama.com
+OLLAMA_API_KEY=<clé Ollama Cloud>
+TTS_BACKEND=piper_http
+PIPER_URL=http://127.0.0.1:5000
+```
+
+## Tests
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pytest          # 699 tests au 2026-12-18
+.venv\Scripts\python.exe -m ruff check .
+cd ..\frontend
+npm run build                               # tsc + vite (application et widget)
+```

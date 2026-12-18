@@ -16,7 +16,9 @@ def build_tts(settings: Settings) -> TtsPort:
     if settings.tts_backend == "piper_http":
         from app.infrastructure.tts.piper_http import PiperHttpTts
 
-        return PiperHttpTts(url=settings.piper_url, voice=settings.tts_voice_path)
+        return PiperHttpTts(
+            url=settings.piper_url, voice=settings.tts_voice_path, engines=settings.tts_engines
+        )
 
     if settings.tts_backend == "piper":
         from app.infrastructure.tts.piper import PiperTts
