@@ -108,6 +108,18 @@ async def test_la_reponse_du_medecin_passe():
     assert recus == ["Le patient s'appelle Kouamé Yao"]
 
 
+async def test_transcription_sans_lettre_ignoree():
+    users, recus = await _session_echo("...")
+    assert users == [] and recus == []
+    users, _ = await _session_echo("[silence]")
+    assert users == []
+
+
+async def test_symboles_utiles_gardes():
+    users, _ = await _session_echo("Tension 13/8")
+    assert users[0].text == "Tension 13/8"
+
+
 async def test_garde_desactivable():
     users, _ = await _session_echo("Pourriez-vous me préciser le nom du patient", echo_tail_s=0)
     assert len(users) == 1

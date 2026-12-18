@@ -277,14 +277,18 @@ def build_transcription_instruction(langue: Language, termes: Sequence[str]) -> 
         consigne = (
             "Transcris mot pour mot ce que dit la personne dans l'audio, en français. Rends "
             "uniquement le texte entendu, sans commentaire, sans traduction et sans corriger "
-            "le locuteur. Écris les nombres en chiffres."
+            "le locuteur. Écris les nombres en chiffres. Si l'audio ne contient aucune parole "
+            "intelligible (silence, bruit, souffle, voix lointaine), rends un texte vide : "
+            "n'invente jamais."
         )
         if liste:
             consigne += f" Orthographe à privilégier pour ces termes s'ils sont prononcés : {liste}."
         return consigne
     consigne = (
         "Transcribe verbatim what the person says in the audio. Return only the spoken text, "
-        "with no comment, no translation and no correction. Write numbers as digits."
+        "with no comment, no translation and no correction. Write numbers as digits. If the "
+        "audio holds no intelligible speech (silence, noise, breath, distant voice), return "
+        "empty text: never invent."
     )
     if liste:
         consigne += f" Preferred spelling for these terms if spoken: {liste}."
@@ -309,6 +313,19 @@ def is_only_form_term(texte: str, termes_formulaire: Sequence[str]) -> bool:
     lexique dit seul (« Kouassi ») est une vraie réponse, que la liste aide à bien écrire."""
     dit = _mots_plats(texte)
     return bool(dit) and any(dit == _mots_plats(t) for t in termes_formulaire)
+
+
+def mostly_terms(texte: str, termes: Sequence[str], minimum: int = 3, part: float = 0.75) -> bool:
+    """Vrai si `texte` n'est fait presque que de termes de la liste, dans n'importe quel ordre.
+
+    Sur du silence, Omni a rendu « Kouassi, 25, paludisme, 2024-07-15, élevé, Daouda » :
+    les termes de la consigne, mélangés, et des nombres inventés (test micro du
+    2026-12-18). Les nombres ne comptent pas ; il faut au moins `minimum` mots."""
+    vocab = {m for t in termes for m in _mots_plats(t).split()}
+    mots = [m for m in _mots_plats(texte).split() if not m.isdigit()]
+    if len(mots) < minimum or not vocab:
+        return False
+    return sum(1 for m in mots if m in vocab) / len(mots) >= part
 
 
 def recites_terms(texte: str, termes: Sequence[str], minimum: int = RECITATION_MIN_TERMS) -> bool:

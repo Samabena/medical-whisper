@@ -286,29 +286,13 @@ class SandwichSpeechSession:
                     self._fin_parole = time.monotonic()
                     await self._out.put(SpeechEndpoint())
                 elif isinstance(ev, SttFinal):
-                    if not ev.text.strip():
-                        continue
-                    part = self._overlap(ev.text)
-                    if part >= ECHO_RATIO:
-                        logger.info(
-                            "Écho de l'agent ignoré (%d mots, %d %% repris de sa réplique)",
-                            len(_mots(ev.text)), part * 100,
-                        )
-                        continue
-                    douteux = ev.doubtful or part >= DOUBT_RATIO
-                    if douteux:
-                        logger.info(
-                            "Transcription douteuse (%s) : valeurs gardées « incertain »",
-                            "lexique récité" if ev.doubtful else f"{part:.0%} repris à l'agent",
-                        )
-                    if ev.text.strip():
-                        await self._out.put(
-                            Transcript(ev.text, "user", is_final=True, doubtful=douteux)
-                        )
+                    tr = self._accueillir(ev)
+                    if tr is not None:
+                        await self._out.put(tr)
                         # Hors collecte (correction finale, récap), l'orchestrateur pilote
                         # le dialogue (récap/corrections/validation) : pas d'auto-réponse LLM.
                         if self._phase == "collecte":
-                            await self._dire(self.reply.reply(ev.text), amorce=True)
+                            await self._dire(self.reply.reply(tr.text), amorce=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -316,14 +300,50 @@ class SandwichSpeechSession:
         finally:
             await self._out.put(None)
 
-    def _overlap(self, text: str) -> float:
-        """Part de la phrase finale reprise à ce que l'agent disait quand elle a été captée."""
-        if self.echo_tail_s <= 0:
-            return 0.0
+    def _accueillir(self, ev: SttFinal) -> Transcript | None:
+        """Filtre une phrase finale du STT avant qu'elle n'atteigne l'agent et le formulaire.
+
+        - sans aucune lettre ni chiffre (« ... », « [silence] ») : ignorée ;
+        - faite surtout des mots que l'agent disait : écho, ignorée ;
+        - en partie faite de ses mots, ou signalée par le STT (lexique récité) : gardée
+          mais douteuse (valeurs « incertain »).
+
+        Une phrase captée pendant que l'agent parle n'est PAS douteuse pour autant : le
+        médecin lui coupe souvent la parole, ou dicte par-dessus.
+        """
+        # Annotations du STT (« [silence] », « (bruit) ») retirées ; le reste est gardé tel
+        # quel (« 13/8 » doit rester intact pour l'extraction).
+        texte = re.sub(r"\s+", " ", re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", ev.text)).strip()
+        if not re.search(r"[^\W_]", texte):
+            texte = ""
         maintenant = time.monotonic()
         # Instant où la phrase captée s'est terminée (endpoint), sinon maintenant.
         capte = self._fin_parole if self._fin_parole is not None else maintenant
         self._fin_parole = None
+        if not texte:
+            return None
+        part = self._overlap(texte, capte)
+        if part >= ECHO_RATIO:
+            logger.info(
+                "Écho de l'agent ignoré (%d mots, %d %% repris de sa réplique)",
+                len(_mots(texte)), part * 100,
+            )
+            return None
+        raisons = [r for r, oui in (
+            ("lexique récité", ev.doubtful),
+            (f"{part:.0%} repris à l'agent", part >= DOUBT_RATIO),
+        ) if oui]
+        if raisons:
+            logger.info(
+                "Transcription douteuse (%s) : valeurs gardées « incertain »", ", ".join(raisons)
+            )
+        return Transcript(texte, "user", is_final=True, doubtful=bool(raisons))
+
+    def _overlap(self, text: str, capte: float) -> float:
+        """Part de la phrase finale reprise à ce que l'agent disait quand elle a été captée."""
+        if self.echo_tail_s <= 0:
+            return 0.0
+        maintenant = time.monotonic()
         # Répliques audibles quand la phrase a été captée, ou finies depuis < `echo_tail_s`.
         recents = [
             m for m, fin, debut in self._dit
