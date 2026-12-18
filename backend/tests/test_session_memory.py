@@ -14,7 +14,7 @@ from app.infrastructure.speech.reply import _HistoryReply
 def _form(*champs: tuple[str, str]) -> FormDefinition:
     return FormDefinition(
         account_id=1, form_id="f", titre="Consultation",
-        fields=[FormField(n, l, FieldType.STRING) for n, l in champs],
+        fields=[FormField(n, lib, FieldType.STRING) for n, lib in champs],
     )
 
 

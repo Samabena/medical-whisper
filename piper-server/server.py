@@ -36,7 +36,10 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
-from piper import PiperVoice, SynthesisConfig
+try:  # piper-tts ≥ 1.9 : le paquet s'appelle piper_tts (« import piper » disparaît en 2.0)
+    from piper_tts import PiperVoice, SynthesisConfig
+except ImportError:  # piper-tts < 1.9
+    from piper import PiperVoice, SynthesisConfig
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("piper-server")

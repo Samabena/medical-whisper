@@ -63,11 +63,11 @@ async def test_mode_complet_porte_le_formulaire_et_les_corrections():
 
 async def test_event_id_unique_et_evenement_non_souscrit_ignore():
     pub, queue, _ = await _publisher(events=["session.completed"])
-    a = await pub.session_finished("s1", 1, "c", "termine", {}, [])
+    await pub.session_finished("s1", 1, "c", "termine", {}, [])
     assert await pub.publish(1, "session.incomplete", session_id="s1") is None
-    b = await pub.send_test(1)  # webhook.test toujours accepté
+    test_id = await pub.send_test(1)  # webhook.test toujours accepté
     ids = [c["event_id"] for c in await _corps(queue)]
-    assert len(set(ids)) == 2 and ids[0].startswith("evt_")
+    assert len(set(ids)) == 2 and ids[0].startswith("evt_") and ids[1] == test_id
     assert await pub.publish(2, "session.completed") is None  # compte sans webhook
 
 

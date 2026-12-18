@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from app.domain.entities import Account, ApiKey, FormDefinition, FormField, UsageRecord
 from app.domain.value_objects import FieldType, FormStatus, Language

@@ -33,12 +33,12 @@ class SessionTranscript:
     def as_text(self, *, user_label: str = "Médecin", agent_label: str = "Agent") -> str:
         """Dictée complète, une ligne par réplique : « [tour 3] Médecin : … »."""
         return "\n".join(
-            f"[tour {l.turn}] {user_label if l.speaker == 'user' else agent_label} : {l.text}"
-            for l in self.lines
+            f"[tour {ln.turn}] {user_label if ln.speaker == 'user' else agent_label} : {ln.text}"
+            for ln in self.lines
         )
 
     def user_text_of_turn(self, turn: int) -> str:
-        return " ".join(l.text for l in self.lines if l.turn == turn and l.speaker == "user")
+        return " ".join(ln.text for ln in self.lines if ln.turn == turn and ln.speaker == "user")
 
     def clear(self) -> None:
         self.lines.clear()
