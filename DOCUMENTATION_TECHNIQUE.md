@@ -503,9 +503,10 @@ voice-to-form/
 ├─ voices/                  # voix Piper .onnx (montée en volume)
 ├─ docker-compose.yml       # profils dev / voice / prod
 ├─ .env.example             # configuration (copier en .env)
-├─ ARCHITECTURE.md · RUNBOOK.md · BACKLOG.md · README.md · DOCUMENTATION_TECHNIQUE.md
-└─ app/                     # ⚠️ v1 turn-based (archive, non déployé)
+├─ scripts/deploy_voice.sh  # copie des voix .onnx vers le serveur
+└─ ARCHITECTURE.md · RUNBOOK.md · BACKLOG.md · README.md · DEV_LOCAL.md · DOCUMENTATION_TECHNIQUE.md
 ```
 
-> Le dossier racine **`app/`** est l'ancien pipeline v1 (turn-based Whisper→LLM→Piper) conservé
-> pour archive. Le service déployé est **`backend/app/`**. Ne pas les confondre.
+> L'ancien pipeline v1 (turn-based Whisper→LLM→Piper, dossiers racine `app/` et `tests/`) a
+> été retiré du dépôt le 2026-12-18 ; il reste dans l'historique git (commit `35ae562` et
+> antérieurs). Son backlog est archivé : `docs/BACKLOG_v1_voice_to_form_archive.md`.

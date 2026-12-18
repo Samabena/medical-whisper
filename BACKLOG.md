@@ -682,7 +682,7 @@ voice-to-form/
 
 ### OPS-25.6 — Audit de la plateforme (2026-12-18) ✅
 **Fait :** dépendances à jour (0 vulnérabilité Python et npm) ; webhooks refusés vers les réseaux internes hors on-premise ; flux audio du WebSocket borné (trame, débit, durée) ; journaux DEBUG sans parole ; images non-root ; documentation alignée. Détail : `docs/SECURITE_REVUE_PRE_PENTEST.md`.
-**Reste :** construire et démarrer les images Docker (non testé, Docker arrêté) ; épingler les versions de `chatterbox-server` ; décider du sort du code v1 à la racine (`app/`, `tests/`) ; pentest (OPS-25.3).
+**Reste :** construire et démarrer les images Docker (non testé, Docker arrêté) ; épingler les versions de `chatterbox-server` ; pentest (OPS-25.3). Code v1 de la racine (`app/`, `tests/`, `pyproject.toml`, `requirements.txt`, `pytest.ini`) retiré du dépôt.
 
 ---
 
