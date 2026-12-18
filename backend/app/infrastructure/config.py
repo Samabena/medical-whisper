@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     # en données réelles refuse de démarrer hors des régions autorisées (Côte d'Ivoire, ou
     # serveur de la plateforme en on-premise déclaré dans sa région).
     real_patient_data: bool = False
+    # Diagnostic de DÉVELOPPEMENT (données fictives) : écrit dans les journaux ce que le STT
+    # a entendu et ce que l'agent dit, tour par tour. Refusé avec REAL_PATIENT_DATA=true.
+    log_transcripts: bool = False
     processing_region: str = "dev"  # ex. US-CA (Novita), CI (Abidjan)
     real_data_regions: list[str] = ["CI"]
     piper_binary: str = "piper"  # exécutable Piper (PATH ou chemin absolu) — backend `piper`
@@ -183,6 +186,8 @@ class Settings(BaseSettings):
     # VOX-22.2 — Fin de tour sémantique : un final inachevé (« le patient a… euh ») attend
     # jusqu'à N ms la suite de la phrase avant que l'agent réponde. 0 = désactivé.
     turn_hold_ms: int = 1500
+    # Garde anti-écho : phrase finale faite des mots de l'agent, captée pendant qu'il parle (ou dans ce délai, en s) → ignorée. 0 = désactivé.
+    echo_guard_tail_s: float = 1.5
     fillers: list[str] = ["Je note.", "Très bien.", "D'accord, je vois.", "Hum, oui."]
     # Borne de tokens de génération de l'agent. ⚠️ Les modèles à RAISONNEMENT (gpt-oss…)
     # consomment ce budget en raisonnement caché AVANT d'émettre la réponse parlée : trop bas
@@ -240,6 +245,11 @@ class Settings(BaseSettings):
                 )
             if self.speech_agent == "stub":
                 raise ValueError("REAL_PATIENT_DATA=true avec SPEECH_AGENT=stub : configuration de démo.")
+            if self.log_transcripts:
+                raise ValueError(
+                    "LOG_TRANSCRIPTS=true interdit avec REAL_PATIENT_DATA=true : la parole du "
+                    "médecin n'est jamais écrite dans les journaux."
+                )
         return self
 
     @field_validator("jwt_secret")

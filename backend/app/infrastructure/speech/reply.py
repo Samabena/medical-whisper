@@ -114,12 +114,10 @@ class _HistoryReply:
                 dit = "".join(morceaux)
                 if not complet:
                     # VOX-22.5 : réplique coupée par le médecin. L'agent garde en mémoire ce
-                    # qu'il avait commencé, pour ne pas le reprendre mot pour mot.
-                    dit = dit.rstrip() + (
-                        " … (interrompu par le médecin)"
-                        if self.language is Language.FR
-                        else " … (interrupted by the doctor)"
-                    )
+                    # qu'il avait commencé, pour ne pas le reprendre mot pour mot. Seulement
+                    # « … » : une étiquette « (interrompu par le médecin) » était recopiée
+                    # par le modèle dans ses répliques suivantes, puis prononcée.
+                    dit = dit.rstrip() + "…"
                 self._messages.append({"role": "assistant", "content": dit})
 
     async def opening(self) -> AsyncIterator[str]:

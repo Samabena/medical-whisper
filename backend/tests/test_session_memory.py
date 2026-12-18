@@ -76,5 +76,5 @@ async def test_replique_interrompue_gardee_en_memoire():
     t.cancel()  # barge-in (VOX-22.1)
     await asyncio.gather(t, return_exceptions=True)
     assert r._messages[-1] == {
-        "role": "assistant", "content": "Quel est son … (interrompu par le médecin)"
+        "role": "assistant", "content": "Quel est son…"
     }
