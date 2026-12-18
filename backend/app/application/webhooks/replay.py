@@ -45,7 +45,9 @@ class ReplayDelivery:
                 raise NotFoundError("Livraison introuvable pour une clé de test.")
             if session.sandbox:
                 extra["sandbox"] = True
-            statut = "termine" if session.statut is SessionStatus.COMPLETED else "incomplet"
+            statut = {
+                SessionStatus.COMPLETED: "termine", SessionStatus.UNVALIDATED: "non_valide",
+            }.get(session.statut, "incomplet")
             nouveau = await self._publisher.publish(
                 account_id, d.event_type, session_id=session.id, form_id=session.form_id,
                 statut=statut, extra=extra,

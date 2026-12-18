@@ -183,8 +183,8 @@ l'agent relit les valeurs (récap déterministe, lu par le TTS) et attend la **v
 de l'utilisateur (« oui c'est bon » → `final`/`termine`). Les corrections en phase récap peuvent
 écraser un champ confiant (`allow_overwrite`). L'état du formulaire est aussi poussé au LLM agent
 à chaque tour (message système glissant) pour un dialogue naturel qui ne redemande pas le déjà
-noté. Le garde-fou `MAX_USER_TURNS` clôt en `incomplet` (collecte) ou `termine` (récap : données
-complètes) ; `stop`/déconnexion en récap sauvegarde aussi en `termine`. Leviers de latence :
+noté. Le garde-fou `MAX_USER_TURNS` clôt en `incomplet` (collecte) ou `non_valide` (récap : données
+complètes, jamais validées) ; `stop`/déconnexion en récap sauvegarde aussi en `non_valide`. Leviers de latence :
 déclenchement spéculatif, barge-in, backchannel, TTS par phrase, cache de prompt
 (cf. `ARCHITECTURE.md §5`).
 

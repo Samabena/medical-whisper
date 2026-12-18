@@ -1,5 +1,8 @@
 # SDK & Intégration — Voice-to-Form Live
 
+> **Pour intégrer Djeli, commencez par le guide : page `/docs` de votre instance** (source :
+> `frontend/src/docs/integration.md`). Ce fichier détaille les SDK et certains points avancés.
+
 > Objectif : intégrer le remplissage vocal en **moins de 30 minutes**, sans jamais
 > exposer votre clé API au navigateur.
 
@@ -41,11 +44,17 @@ const session = await vtf.createSession("consultation");
 
 ## Étape 2 — Dialogue vocal (votre frontend)
 ```ts
-import { startLiveSession } from "./browser";
+import { createAgentPlayer, startLiveSession } from "./browser";
 
+const player = createAgentPlayer();                // depuis un clic, sinon le son est bloqué
 const live = await startLiveSession(session.ws_url, session.token);
-live.onFormState((state) => renderForm(state));   // champs remplis en direct
-live.onAgentAudio((chunk) => play(chunk));         // voix de l'agent
+live.onFormState((state) => renderForm(state));    // champs remplis en direct
+live.onAgentAudio(player.play);                    // voix de l'agent
+live.onInterrupted(player.flush);                  // le médecin a repris la parole
+live.onAwaitingConfirmation((recap, alerts) => showRecap(recap, alerts));
+live.onFinal((form, { statut }) => finish(statut, form)); // seul « termine » est validé à la voix
+live.onError((message) => showError(message));
+live.onClose(() => player.close());
 // live.stop() pour terminer
 ```
 
@@ -76,7 +85,7 @@ Le premier message reçu sur le WebSocket annonce le mode d'écoute :
 Quand le médecin reprend la parole pendant que l'agent parle, le serveur arrête la réplique en
 cours, cesse d'envoyer son audio et envoie `{ "type": "interrupted" }`. Votre lecteur doit
 alors **vider sa file audio** : sinon les phrases déjà reçues continuent de jouer par-dessus
-le médecin.
+le médecin : `live.onInterrupted(player.flush)` avec le lecteur du SDK.
 
 Pour une coupure perçue en moins de 100 ms, baissez aussi la voix de l'agent localement dès
 qu'une trame micro est voisée (RMS PCM16 ≥ 900) pendant qu'elle joue, sans attendre le
@@ -155,7 +164,8 @@ Le dossier validé s'obtient au choix en JSON Djeli (défaut) ou en FHIR R4, à 
 | `enum` | `open-choice` (answerOption en Coding) | `valueCoding`, ou `valueString` si la valeur dictée est hors liste |
 | `bool` | `boolean` | `valueBoolean` (« oui » / « non ») |
 
-- `status` : `completed` si le médecin a validé à la voix, `in-progress` sinon.
+- `status` : `completed` si le statut Djeli est `termine`, `in-progress` sinon. Une coupure pendant
+  le récapitulatif donne `non_valide` : faites relire le dossier avant de l'enregistrer.
 - Les champs non renseignés n'ont pas de réponse. Une valeur incertaine porte l'extension
   `…/fhir/StructureDefinition/confiance` (`valueCode: incertain`).
 - Une valeur qui ne se convertit pas au type attendu (« début mai 1982 » pour une date) n'a pas
@@ -272,8 +282,8 @@ l'ancien secret reste accepté (chaque webhook porte alors deux signatures).
 
 | Événement | Quand | Mode |
 |-----------|-------|------|
-| `session.completed` | formulaire corrigé puis validé vocalement | léger / complet |
-| `session.incomplete` | limite de tours, arrêt, déconnexion, LLM indisponible | léger / complet |
+| `session.completed` | formulaire validé vocalement | léger / complet |
+| `session.incomplete` | limite de tours, arrêt, déconnexion (`non_valide` si pendant le récapitulatif), LLM indisponible | léger / complet |
 | `form.updated` | champs remplis pendant la dictée (`data.seq` croissant) | complet uniquement |
 | `webhook.test` | bouton « Envoyer un test » | — |
 
@@ -329,7 +339,7 @@ Règles côté récepteur (exemple complet : `examples/webhook_receiver.py`) :
 |--------|----------|------|------|
 | POST | `/v1/integration/sessions` | `X-API-Key` | Crée une session + jeton |
 | GET  | `/v1/integration/sessions/{id}/result` | `X-API-Key` | Formulaire final |
-| WS   | `/v1/live/{session_id}?token=…` | jeton éphémère | Dialogue temps réel (EPIC 7) |
+| WS   | `/v1/live/{session_id}?token=…` | jeton éphémère | Dialogue temps réel |
 
-> ⚠️ Le transport WebSocket (étape 2) est finalisé à l'EPIC 7 ; `browser.ts` en fournit
-> une implémentation de référence alignée sur le protocole de messages prévu.
+> `browser.ts` donne accès à tous les messages du serveur : raccourcis `onXxx`, ou
+> `live.on("agent_question", cb)` pour les autres. Leur contenu est décrit dans le guide `/docs`.

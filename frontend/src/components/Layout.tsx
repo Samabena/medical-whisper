@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/auth";
-import { IconAccounts, IconBook, IconCheck, IconConsole, IconDashboard, IconLogout, IconWave } from "./Icons";
+import { IconAccounts, IconBook, IconCheck, IconConsole, IconDashboard, IconKey, IconLogout } from "./Icons";
+import { Logo } from "./Brand";
 
 export function Layout() {
   const { logout } = useAuth();
@@ -10,13 +11,9 @@ export function Layout() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-logo">
-            <IconWave size={18} />
-          </div>
-          <div>
-            <div className="brand-name">Voice-to-Form</div>
-          </div>
-          <span className="brand-badge">LIVE</span>
+          <Logo />
+          <div className="brand-name">djeli</div>
+          <span className="brand-badge">Administration</span>
         </div>
 
         <nav className="nav">
@@ -30,13 +27,14 @@ export function Layout() {
           <NavLink to="/comite" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
             <IconCheck size={18} /> Comité médical
           </NavLink>
-          <NavLink to="/console" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
+          <div className="nav-section">Intégration</div>
+          <NavLink to="/demo" className="nav-item">
             <IconConsole size={18} /> Console live
           </NavLink>
-          <NavLink to="/demo" className="nav-item">
-            <IconWave size={18} /> Démo
+          <NavLink to="/dev" className="nav-item">
+            <IconKey size={18} /> Portail développeurs
           </NavLink>
-          <NavLink to="/docs" className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
+          <NavLink to="/docs" className="nav-item">
             <IconBook size={18} /> Documentation
           </NavLink>
         </nav>

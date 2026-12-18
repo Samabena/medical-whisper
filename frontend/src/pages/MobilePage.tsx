@@ -210,7 +210,7 @@ export function MobilePage() {
         </div>
         <p className="etat" aria-live="polite">{etat}</p>
         {status === "done" ? (
-          <h1 className="question">{finalStatut === "termine" ? "Dossier enregistré." : "Dossier incomplet, enregistré tel quel."}</h1>
+          <h1 className="question">{finalStatut === "termine" ? "Dossier enregistré." : finalStatut === "non_valide" ? "Dossier complet, mais non validé : à relire." : "Dossier incomplet, enregistré tel quel."}</h1>
         ) : (
           agentText && <h1 className="question">« {agentText} »</h1>
         )}

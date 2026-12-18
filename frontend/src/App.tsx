@@ -7,7 +7,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { AccountDetailPage } from "./pages/AccountDetailPage";
 import { FormsPage } from "./pages/FormsPage";
-import { LiveConsolePage } from "./pages/LiveConsolePage";
 import { DocsPage } from "./pages/DocsPage";
 import { DemoPage } from "./pages/DemoPage";
 import { MobilePage } from "./pages/MobilePage";
@@ -25,6 +24,8 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       {/* Démo publique : elle n'utilise que l'API d'intégration (clé API de la plateforme). */}
       <Route path="/demo" element={<DemoPage />} />
+      <Route path="/console" element={<Navigate to="/demo" replace />} />
+      <Route path="/docs" element={<DocsPage />} />
       <Route path="/m" element={<MobilePage />} />
       <Route path="/dev" element={<DeveloperPortalPage />} />
       <Route
@@ -39,8 +40,6 @@ export function App() {
         <Route path="accounts" element={<AccountsPage />} />
         <Route path="accounts/:id" element={<AccountDetailPage />} />
         <Route path="accounts/:id/forms" element={<FormsPage />} />
-        <Route path="console" element={<LiveConsolePage />} />
-        <Route path="docs" element={<DocsPage />} />
         <Route path="comite" element={<CommitteePage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

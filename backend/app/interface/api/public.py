@@ -139,7 +139,7 @@ def public_openapi(app) -> dict:
                 "description": (
                     "Agent vocal de remplissage de formulaires médicaux. Authentification "
                     "server-to-server par en-tête `X-API-Key` ; le navigateur ouvre ensuite le "
-                    "WebSocket `ws_url` avec le jeton éphémère. Protocole WebSocket : voir sdk/README.md."
+                    "WebSocket `ws_url` avec le jeton éphémère. Guide et protocole WebSocket : page /docs."
                 ),
             },
             "paths": paths,

@@ -9,7 +9,7 @@ import { useToast } from "./Toast";
 
 const EVENTS: { id: WebhookEvent; label: string; hint: string }[] = [
   { id: "session.completed", label: "session.completed", hint: "Formulaire corrigé puis validé vocalement" },
-  { id: "session.incomplete", label: "session.incomplete", hint: "Limite de tours, arrêt ou déconnexion" },
+  { id: "session.incomplete", label: "session.incomplete", hint: "Limite de tours, arrêt ou déconnexion, même pendant le récapitulatif" },
   { id: "form.updated", label: "form.updated", hint: "Champs remplis pendant la dictée (mode complet uniquement)" },
 ];
 
@@ -151,7 +151,7 @@ export function WebhookCard({ accountId }: { accountId: number }) {
         {secret && (
           <div className="key-reveal">
             <div className="flex-1">
-              <div className="subtle" style={{ color: "#cbd5e1", marginBottom: 4 }}>
+              <div className="subtle">
                 Secret de signature — copiez-le, il ne sera plus affiché.
               </div>
               <code>{secret}</code>

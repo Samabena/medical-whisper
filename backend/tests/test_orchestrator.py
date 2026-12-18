@@ -364,8 +364,8 @@ async def test_infirmation_sans_valeur_relance_sans_clore():
     assert final["statut"] == "termine"  # clos seulement à la validation explicite
 
 
-async def test_plafond_en_recap_clot_en_termine():
-    """Plafond de tours atteint en phase récap → « termine » (les données sont là)."""
+async def test_plafond_en_recap_clot_en_non_valide():
+    """Plafond de tours atteint en phase récap : dossier complet mais jamais validé."""
     form = _form_nom()
     session = LiveSession(account_id=1, form_id="consult")
     agent = StubSpeechAgent()
@@ -381,12 +381,14 @@ async def test_plafond_en_recap_clot_en_termine():
     )
 
     final = next(m for m in conn.sent_json if m["type"] == "final")
-    assert final["statut"] == "termine"
-    assert (await results.get(session.id))["statut"] == "termine"
+    assert final["statut"] == "non_valide"
+    assert (await results.get(session.id))["statut"] == "non_valide"
+    assert session.statut is SessionStatus.UNVALIDATED
 
 
-async def test_stop_en_recap_sauvegarde_termine():
-    """`stop` (ou déconnexion) pendant le récap : le formulaire complet est sauvegardé."""
+async def test_stop_en_recap_sauvegarde_non_valide():
+    """`stop` (ou déconnexion) pendant le récap : le formulaire complet est gardé, sans passer
+    pour un dossier validé par le médecin."""
     form = _form_nom()
     session = LiveSession(account_id=1, form_id="consult")
     agent = StubSpeechAgent()
@@ -400,9 +402,9 @@ async def test_stop_en_recap_sauvegarde_termine():
     results = await _run(conn, agent_session, form, session, OverwritingExtractor())
 
     stored = await results.get(session.id)
-    assert stored is not None and stored["statut"] == "termine"
+    assert stored is not None and stored["statut"] == "non_valide"
     assert stored["formulaire"]["nom"]["valeur"] == "Martin"
-    assert session.statut is SessionStatus.COMPLETED
+    assert session.statut is SessionStatus.UNVALIDATED
 
 
 class ContextRecorderAgent(FakeTextAgent):

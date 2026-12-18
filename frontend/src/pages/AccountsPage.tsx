@@ -43,7 +43,7 @@ export function AccountsPage() {
     <div>
       <PageHeader
         title="Comptes"
-        sub="Les applications clientes qui intègrent Voice-to-Form."
+        sub="Les applications clientes qui intègrent Djeli."
         actions={
           <Button variant="primary" onClick={() => setOpen(true)}>
             <IconPlus size={16} /> Nouveau compte

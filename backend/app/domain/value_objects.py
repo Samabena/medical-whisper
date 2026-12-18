@@ -45,7 +45,8 @@ class SessionStatus(str, Enum):
 
     PENDING = "pending"      # jeton émis, WS pas encore ouvert
     ACTIVE = "active"        # dialogue en cours
-    COMPLETED = "completed"  # formulaire requis complété
+    COMPLETED = "completed"  # formulaire complet ET validé à la voix
+    UNVALIDATED = "unvalidated"  # complet, mais session finie avant la validation vocale
     EXPIRED = "expired"      # jeton/TTL dépassé
     CLOSED = "closed"        # fermée (déconnexion / abandon)
 

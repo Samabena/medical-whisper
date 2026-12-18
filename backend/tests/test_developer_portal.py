@@ -122,6 +122,15 @@ def test_journal_et_rejeu_des_livraisons(monkeypatch):
     assert corps["type"] == "session.completed" and corps["statut"] == "termine"
     assert corps["replay_of"] == origine and "data" not in corps
 
+    # Session complète mais jamais validée : le rejeu garde ce statut.
+    session.statut = SessionStatus.UNVALIDATED
+    origine = asyncio.run(pub.publish(s.account.id, "session.incomplete", session_id=sid,
+                                      form_id="consult", statut="non_valide"))
+    nouveau = client.post(f"/v1/webhook/deliveries/{origine}/replay", headers=auth).json()["event_id"]
+    corps = next(json.loads(e.body) for e in asyncio.run(s.queue.pop_due(_loin(), 10))
+                 if e.event_id == nouveau)
+    assert corps["type"] == "session.incomplete" and corps["statut"] == "non_valide"
+
     assert client.post("/v1/webhook/deliveries/evt_inconnu/replay", headers=auth).status_code == 404
 
 
