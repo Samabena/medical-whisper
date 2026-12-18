@@ -450,10 +450,22 @@ Le serveur refuse la connexion avec un code HTTP 403 dans tous les cas. Le navig
 2. Le jeton a moins de 60 secondes et n'a jamais servi. Pour se reconnecter, il faut créer une nouvelle session.
 3. Le formulaire existe toujours et le compte est actif.
 
+### Le WebSocket se ferme pendant la session
+
+| Code | Cause | Que faire |
+|---|---|---|
+| `1009` | Une trame audio dépasse 256 Ko | Envoyer l'audio par petites trames (20 à 100 ms), comme le SDK |
+| `1008` | Audio envoyé plus de deux fois plus vite que le temps réel | Streamer le micro en direct ; pour un enregistrement, l'envoyer à son rythme réel |
+| `1008` | Session ouverte depuis plus d'une heure | Créer une nouvelle session |
+
+Dans ces trois cas, ce qui a été noté est gardé : le dossier est disponible avec le statut `incomplet`.
+
 ### Limites
 
 - 120 requêtes par minute et par adresse IP (réglage par défaut).
 - 50 sessions de test par jour (réglage par défaut), comptées à part de la production.
+- Une session live dure au plus une heure (réglage par défaut).
+- Les webhooks partent vers une adresse publique en HTTPS ; les adresses internes (10.x, 192.168.x…) sont refusées, sauf en installation sur site.
 - Les quotas de production de votre compte, par jour (remis à zéro à minuit UTC) et en simultané, sont visibles dans le [portail](/dev).
 
 ## Référence de l'API

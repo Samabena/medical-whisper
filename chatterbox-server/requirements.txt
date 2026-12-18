@@ -1,0 +1,6 @@
+# Serveur TTS Chatterbox (GPU CUDA). Python 3.11.
+# Versions à épingler d'après l'instance GPU (`pip freeze | grep -iE "chatterbox|torch"`) :
+# non relevées pendant l'audit du 2026-12-18, l'instance était éteinte.
+chatterbox-tts
+torch
+torchaudio
