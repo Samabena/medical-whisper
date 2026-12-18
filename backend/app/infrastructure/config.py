@@ -159,6 +159,9 @@ class Settings(BaseSettings):
     webhook_enc_key: str = ""
     # File des livraisons : memory (dev, perdue au redémarrage) ou redis (prod, REDIS_URL).
     webhook_queue_backend: Literal["memory", "redis"] = "memory"
+    # Webhooks vers des adresses non publiques (10/8, 192.168/16, Tailscale…) : on-premise
+    # seulement. En SaaS, ils exposeraient le réseau interne (Redis, Postgres) aux clients.
+    webhook_allow_private_networks: bool = False
     webhook_worker_interval_seconds: float = 5.0
 
     # --- Latence du pipeline live (LIVE-7.4) ------------------------------
@@ -226,6 +229,11 @@ class Settings(BaseSettings):
     replay_turn_seconds: int = 30
     # Taux du PCM16 mono envoyé par le navigateur (la console rééchantillonne en 16 kHz pour le STT).
     client_audio_sample_rate: int = 16_000
+    # Garde-fous du flux audio (audit 2026-12-18) : trame max, débit max en multiple du temps
+    # réel, durée max d'une session. 0 = désactivé. Au-delà, la session est fermée.
+    ws_max_frame_bytes: int = 256_000
+    ws_audio_rate_factor: float = 2.0
+    live_session_max_seconds: int = 3600
     # Alertes de cohérence au récapitulatif (INNO-19.3) : constantes / dates impossibles,
     # allergie ↔ classe prescrite, doublon. LLM réservé au texte libre (optionnel).
     coherence_alerts: bool = True

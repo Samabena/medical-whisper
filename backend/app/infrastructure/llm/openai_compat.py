@@ -116,7 +116,8 @@ class OpenAICompatClient:
                     try:
                         chunk = json.loads(data)
                     except ValueError:
-                        logger.debug("Ligne SSE ignorée : %r", data[:80])
+                        # Pas le contenu : la réponse du LLM peut citer le patient.
+                        logger.debug("Ligne SSE illisible ignorée (%d caractères)", len(data))
                         continue
                     for choice in chunk.get("choices") or []:
                         bout = (choice.get("delta") or {}).get("content")

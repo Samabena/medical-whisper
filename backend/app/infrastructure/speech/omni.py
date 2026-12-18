@@ -35,7 +35,7 @@ from app.application.forms.prompt_builder import (
 )
 from app.application.live.spelling_mode import is_respelling
 from app.application.ports.llm import LlmError, LlmUnavailableError
-from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint, Transcript
+from app.application.ports.speech_agent import LLM_UNAVAILABLE, SpeechError, SpeechEndpoint
 from app.application.ports.stt import SttEndpoint, SttEvent, SttFinal, UtteranceTranscriberPort
 from app.application.ports.tts import TtsPort
 from app.application.ports.vad import (
@@ -225,12 +225,15 @@ class OmniSttSession:
                 logger.warning("Transcription Omni en échec : %s", exc)
                 continue
             logger.debug(
-                "Omni transcription : audio=%.2f s, spéculative=%s, %d ms après la fin de phrase, mode=%s, texte=%r",
+                # Jamais le texte (parole du médecin) : LOG_LEVEL=DEBUG n'est pas bridé par
+                # REAL_PATIENT_DATA. Pour le lire en dev : LOG_TRANSCRIPTS=true (orchestrateur).
+                "Omni transcription : audio=%.2f s, spéculative=%s, %d ms après la fin de "
+                "phrase, mode=%s, %d mots",
                 len(audio) / 32_000,
                 spec is not None and not spec.cancelled(),
                 (time.perf_counter() - t_fin) * 1000,
                 "épellation" if self._spelling else "normal",
-                texte,
+                len(texte.split()),
             )
             if texte.strip() and not plausible(texte, len(audio) / 32_000):
                 # Paragraphe entier « entendu » dans une seconde de bruit : Omni a inventé.

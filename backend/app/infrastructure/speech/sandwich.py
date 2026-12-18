@@ -246,7 +246,9 @@ class SandwichSpeechSession:
                 dite: list = [set(_mots(parle)), debut_phrase, debut_phrase]
                 self._dit.append(dite)
                 logger.debug(
-                    "Agent : phrase prête à %d ms : %r", (time.perf_counter() - t0) * 1000, parle
+                    # Longueur seulement : au récap, l'agent relit les données du patient.
+                    "Agent : phrase prête à %d ms (%d caractères)",
+                    (time.perf_counter() - t0) * 1000, len(parle),
                 )
                 try:
                     async for pcm in self.tts.stream(parle, self.voice):

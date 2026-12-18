@@ -16,6 +16,11 @@ WORKDIR /srv
 COPY requirements.txt ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY server.py ./
+# Jamais root à l'exécution. /models (cache des modèles) lui appartient : un volume nommé
+# neuf hérite de ce propriétaire.
+RUN useradd --system --uid 10001 --no-create-home djeli \
+    && mkdir -p /models && chown djeli /models
+USER djeli
 
 EXPOSE 9090
 

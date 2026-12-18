@@ -130,9 +130,10 @@ class WhisperLiveSession:
     async def _emettre_segment(self, seg: dict) -> None:
         texte = (seg.get("text") or "").strip()
         logger.debug(
-            "Segment WhisperLive : completed=%s no_speech=%.2f prob=%.2f texte=%r",
+            # Jamais le texte (parole du médecin) : voir LOG_TRANSCRIPTS pour le dev.
+            "Segment WhisperLive : completed=%s no_speech=%.2f prob=%.2f, %d mots",
             seg.get("completed"), float(seg.get("no_speech_prob", 0.0)),
-            float(seg.get("probability", 1.0)), texte,
+            float(seg.get("probability", 1.0)), len(texte.split()),
         )
         if not texte:
             return
