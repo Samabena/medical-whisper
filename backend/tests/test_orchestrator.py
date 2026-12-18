@@ -364,16 +364,24 @@ async def test_infirmation_sans_valeur_relance_sans_clore():
     assert final["statut"] == "termine"  # clos seulement à la validation explicite
 
 
-async def test_plafond_en_recap_clot_en_non_valide():
-    """Plafond de tours atteint en phase récap : dossier complet mais jamais validé."""
+def _agent_dit(conn) -> list[str]:
+    return [
+        m["text"] for m in conn.sent_json
+        if m.get("type") == "transcript" and m.get("speaker") == "agent"
+    ]
+
+
+async def test_plafond_global_ne_coupe_pas_le_recap():
+    """Plafond de tours dépassé en phase récap : le médecin peut encore valider."""
     form = _form_nom()
     session = LiveSession(account_id=1, form_id="consult")
-    agent = StubSpeechAgent()
-    agent_session = await agent.open(persona="p", voice="v", language=form_langue())
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
     conn = FakeConnection(
         [
             Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
             Control({"type": "user_text", "text": "euh attends je réfléchis"}),  # tour 2 = plafond
+            Control({"type": "user_text", "text": "non, le nom c'est Dupont"}),  # correction
+            Control({"type": "user_text", "text": "oui c'est bon"}),  # tour 4 : validation
         ]
     )
     results = await _run(
@@ -381,9 +389,114 @@ async def test_plafond_en_recap_clot_en_non_valide():
     )
 
     final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
+    assert final["form"]["nom"]["valeur"] == "Dupont"
+    assert (await results.get(session.id))["statut"] == "termine"
+
+
+async def test_recap_bloque_clot_en_non_valide_en_l_annoncant(caplog):
+    """Tours de récap sans correction ni validation : clôture « non_valide » annoncée."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "euh attends"}),
+            Control({"type": "user_text", "text": "je réfléchis encore"}),  # 2e tour bloqué
+            Control({"type": "user_text", "text": "oui c'est bon"}),  # jamais traité
+        ]
+    )
+    with caplog.at_level("INFO", logger="app.application.live.orchestrator"):
+        results = await _run(
+            conn, agent_session, form, session, OverwritingExtractor(), max_recap_turns=2
+        )
+
+    final = next(m for m in conn.sent_json if m["type"] == "final")
     assert final["statut"] == "non_valide"
     assert (await results.get(session.id))["statut"] == "non_valide"
     assert session.statut is SessionStatus.UNVALIDATED
+    dit = _agent_dit(conn)
+    assert "non validé" in dit[-1]  # l'agent annonce la clôture…
+    assert not any("Dites oui pour valider" in t for t in dit[-2:])  # …sans relance avant
+    assert "clôture automatique" in caplog.text and "non_valide" in caplog.text
+
+
+async def test_correction_remet_le_compteur_du_recap_a_zero():
+    """Une correction est une avancée : elle ne compte pas comme un tour bloqué."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "euh attends"}),  # bloqué : 1
+            Control({"type": "user_text", "text": "non, le nom c'est Dupont"}),  # remis à 0
+            Control({"type": "user_text", "text": "hmm"}),  # bloqué : 1
+            Control({"type": "user_text", "text": "oui c'est bon"}),
+        ]
+    )
+    await _run(conn, agent_session, form, session, OverwritingExtractor(), max_recap_turns=2)
+
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
+
+
+async def test_plafond_de_collecte_annonce_la_cloture(caplog):
+    """Plafond atteint en collecte : « incomplet », annoncé et journalisé."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection([Control({"type": "user_text", "text": "bonjour"})])
+    with caplog.at_level("INFO", logger="app.application.live.orchestrator"):
+        await _run(conn, agent_session, form, session, OverwritingExtractor(), max_user_turns=1)
+
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "incomplet"
+    assert "limite d'échanges" in _agent_dit(conn)[-1]
+    assert "plafond de 1 tours" in caplog.text
+
+
+async def test_plafond_releve_selon_le_nombre_de_champs():
+    """Long formulaire : le plafond suit le nombre de champs (3 champs × 2 = 6 tours)."""
+    form = FormDefinition(
+        account_id=1, form_id="consult", titre="Consultation",
+        fields=[
+            FormField("nom", "Nom", FieldType.STRING, required=True),
+            FormField("age", "Âge", FieldType.INT, required=True),
+            FormField("motif", "Motif", FieldType.TEXT, required=True),
+        ],
+    )
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    tours = [Control({"type": "user_text", "text": f"phrase {i}"}) for i in range(1, 6)]
+    conn = FakeConnection([*tours, Control({"type": "stop"})])
+    await _run(
+        conn, agent_session, form, session, _NoopExtractor(),
+        max_user_turns=2, turns_per_field=2,
+    )
+
+    # 5 tours < 6 : pas de clôture sur plafond (seul le `stop` final arrête).
+    assert not any(m["type"] == "final" for m in conn.sent_json)
+
+
+async def test_texte_vide_ne_compte_pas_comme_un_tour():
+    """Un tour sans texte (barge-in sans transcription) ne consomme pas le plafond."""
+    form = _form_nom()
+    session = LiveSession(account_id=1, form_id="consult")
+    agent_session = await StubSpeechAgent().open(persona="p", voice="v", language=form_langue())
+    conn = FakeConnection(
+        [
+            Control({"type": "user_text", "text": "   "}),
+            Control({"type": "user_text", "text": ""}),
+            Control({"type": "user_text", "text": "le patient s'appelle Martin"}),
+            Control({"type": "user_text", "text": "oui c'est bon"}),
+        ]
+    )
+    await _run(conn, agent_session, form, session, OverwritingExtractor(), max_user_turns=1)
+
+    final = next(m for m in conn.sent_json if m["type"] == "final")
+    assert final["statut"] == "termine"
 
 
 async def test_stop_en_recap_sauvegarde_non_valide():

@@ -162,6 +162,33 @@ def build_service_unavailable(language: Language) -> str:
     )
 
 
+def build_turn_limit_notice(language: Language, *, complete: bool) -> str:
+    """Annonce parlée d'une clôture automatique sur plafond de tours (jamais muette).
+
+    `complete` : formulaire rempli mais récapitulatif jamais validé (« non_valide ») ;
+    sinon la collecte n'a pas abouti (« incomplet »).
+    """
+    if language is Language.FR:
+        if complete:
+            return (
+                "Je n'arrive pas à obtenir votre validation, j'arrête la session. "
+                "Le formulaire est enregistré, mais non validé : vérifiez-le à l'écran."
+            )
+        return (
+            "Nous avons atteint la limite d'échanges pour cette session, j'arrête ici. "
+            "Les informations déjà notées sont conservées."
+        )
+    if complete:
+        return (
+            "I can't get your validation, so I'm stopping the session. "
+            "The form is saved but not validated: please check it on screen."
+        )
+    return (
+        "We have reached the exchange limit for this session, so I'm stopping here. "
+        "The information already noted has been kept."
+    )
+
+
 def build_confirmation_reprompt(language: Language) -> str:
     """Relance douce quand la réplique n'est ni une validation, ni une correction."""
     if language is Language.FR:

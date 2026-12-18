@@ -72,6 +72,7 @@ from app.application.live.recap import (
     build_correction_wait,
     build_recap,
     build_service_unavailable,
+    build_turn_limit_notice,
 )
 from app.application.ports.corrector import FormCorrectorPort
 from app.application.ports.extractor import FormExtractorPort
@@ -137,6 +138,8 @@ class RunLiveDialogue:
         max_user_turns: int = 12,
         metrics: Metrics | None = None,
         *,
+        turns_per_field: int = 0,
+        max_recap_turns: int = 6,
         speculative_trigger: bool = False,
         barge_in: bool = False,
         barge_in_rms: float = 900.0,
@@ -161,7 +164,13 @@ class RunLiveDialogue:
         self._extractor = extractor
         self._results = results
         self._sessions = sessions
+        # Garde-fou anti-boucle de la collecte : au moins `max_user_turns`, relevé à
+        # `turns_per_field` tours par champ pour un long formulaire (0 = plafond fixe).
         self._max_turns = max_user_turns
+        self._turns_per_field = turns_per_field
+        # Récapitulatif : le plafond global ne s'y applique PAS (le médecin doit toujours
+        # pouvoir valider) ; seuls les tours sans correction ni validation sont comptés.
+        self._max_recap_turns = max_recap_turns
         self._metrics = metrics
         # Leviers de latence (LIVE-7.4), désactivés par défaut — câblés depuis la config.
         self._speculative = speculative_trigger
@@ -218,6 +227,8 @@ class RunLiveDialogue:
         turn_lock = asyncio.Lock()
         seq = {"n": 0}  # numéro croissant des form.updated de la session
         turns = {"n": 0}
+        max_turns = max(self._max_turns, self._turns_per_field * len(form.fields))
+        recap_stuck = {"n": 0}  # tours de récap consécutifs sans correction ni validation
         flags = {"finalized": False}
         done = asyncio.Event()
         # Phase du dialogue : « collecte » puis « recap » (récapitulatif + confirmation).
@@ -248,7 +259,10 @@ class RunLiveDialogue:
         # Panne du LLM (LIVE-12.5) : message de secours en cours, clôture à sa fin.
         # `started` : le message a commencé à être prononcé (une réplique déjà en file, ex. un
         # récap, se termine avant lui : sa fin de tour ne doit pas clore la session).
-        fallback: dict[str, object] = {"on": False, "text": "", "started": False, "deadline": None}
+        # Clôture annoncée (GPU injoignable, plafond de tours) : message, puis finalisation.
+        fallback: dict[str, object] = {
+            "on": False, "text": "", "started": False, "deadline": None, "statut": "incomplet",
+        }
         # File des questions (LIVE-17.1) : question en attente de réponse (`final` = déjà
         # reportée une fois) et prise de parole utilisateur (partiel en cours / voix récente).
         questions = QuestionQueue(self._max_questions)
@@ -614,8 +628,11 @@ class RunLiveDialogue:
             await push_context()
             await conn.send_json({"type": "discreet", "on": on, "reason": reason})
 
-        async def process_recap_turn(text: str) -> None:
+        async def process_recap_turn(text: str, *, relance: bool = True) -> str:
             """Tour utilisateur en phase récap : correction OU validation vocale.
+
+            Renvoie « correction », « valide » ou « autre » (ni l'un ni l'autre).
+            `relance=False` : pas de relance sur « autre » (la clôture va être annoncée).
 
             On extrait d'abord (`allow_overwrite=True` : une correction peut écraser un
             champ confiant). Si l'état a changé, c'est une correction — le « oui » d'un
@@ -648,15 +665,18 @@ class RunLiveDialogue:
                                           "alerts": [a.to_dict() for a in nouvelles]})
                     ack = f"{ack} {build_alerts_notice(nouvelles, langue)}"
                 await say(ack)
-                return
+                return "correction"
             intent = detect_intent(text, langue)
             if intent == "confirme":
                 await finaliser("termine")
                 done.set()
-            elif intent == "infirme":
-                await say(build_clarification_request(langue))
-            else:
-                await say(build_confirmation_reprompt(langue))
+                return "valide"
+            if relance:
+                await say(
+                    build_clarification_request(langue) if intent == "infirme"
+                    else build_confirmation_reprompt(langue)
+                )
+            return "autre"
 
         async def run_correction() -> list[FieldCorrection]:
             """Phase « correction » (LIVE-15.2) : relecture de toute la dictée avant le récap.
@@ -724,17 +744,24 @@ class RunLiveDialogue:
             Une passe spéculative ne change JAMAIS de phase (le final referait le même tour).
             """
             nonlocal state
-            if done.is_set() or not text.strip():
+            # Texte vide = pas un tour (un barge-in sans transcription ne coûte rien) ;
+            # clôture annoncée en cours : plus aucun tour n'est traité.
+            if done.is_set() or fallback["on"] or not text.strip():
                 return
             if phase["v"] == "recap":
                 if not count_turn:
                     return  # pas de spéculatif en phase récap
                 count_user_turn(text)
-                await process_recap_turn(text)
-                if not done.is_set() and turns["n"] >= self._max_turns:
-                    # Plafond atteint APRÈS complétion : les données sont là, sans validation.
-                    await finaliser("non_valide")
-                    done.set()
+                dernier = recap_stuck["n"] + 1 >= self._max_recap_turns
+                issue = await process_recap_turn(text, relance=not dernier)
+                # Le plafond global ne s'applique pas ici : seule une suite de tours sans
+                # correction ni validation (dialogue bloqué) clôt, et toujours en l'annonçant.
+                recap_stuck["n"] = recap_stuck["n"] + 1 if issue == "autre" else 0
+                if not done.is_set() and recap_stuck["n"] >= self._max_recap_turns:
+                    await announce_and_close(
+                        build_turn_limit_notice(langue, complete=True), "non_valide",
+                        f"{recap_stuck['n']} tours de récapitulatif sans validation",
+                    )
                 return
             if phase["v"] == "epellation":
                 if not count_turn:
@@ -742,10 +769,12 @@ class RunLiveDialogue:
                 count_user_turn(text)
                 if await process_spelling_turn(text):
                     await advance()
-                elif turns["n"] >= self._max_turns:
+                elif turns["n"] >= max_turns:
                     await leave_spelling()
-                    await finaliser("incomplet")
-                    done.set()
+                    await announce_and_close(
+                        build_turn_limit_notice(langue, complete=False), "incomplet",
+                        f"plafond de {max_turns} tours atteint pendant une épellation",
+                    )
                 return
             reporte = False
             question_champ: str | None = None
@@ -849,7 +878,7 @@ class RunLiveDialogue:
             fin_de_dictee = (is_complete(form, state) and questions.has_ready()) or (
                 questions.has_deferred() and dictation_over(form, state, questions)
             )
-            if fin_de_dictee and turns["n"] < self._max_turns:
+            if fin_de_dictee and turns["n"] < max_turns:
                 # Fin de dictée : les questions en attente passent avant la correction.
                 await push_context()
                 await maybe_ask()
@@ -875,9 +904,11 @@ class RunLiveDialogue:
                     }
                 )
                 await say(recap)
-            elif turns["n"] >= self._max_turns:
-                await finaliser("incomplet")
-                done.set()
+            elif turns["n"] >= max_turns:
+                await announce_and_close(
+                    build_turn_limit_notice(langue, complete=False), "incomplet",
+                    f"plafond de {max_turns} tours atteint, formulaire incomplet",
+                )
             else:
                 await push_context()
                 await maybe_ask()
@@ -893,36 +924,52 @@ class RunLiveDialogue:
                 await process_user(last_partial["text"], count_turn=False)
 
         async def close_after_fallback() -> None:
-            """Fin du message de secours (ou délai dépassé) → session « incomplet »."""
-            await finaliser("incomplet")
+            """Fin du message de clôture (ou délai dépassé) → finalisation annoncée."""
+            await finaliser(str(fallback["statut"]))
             done.set()
 
-        async def on_llm_unavailable(ev: SpeechError) -> None:
-            """GPU injoignable : prévenir à voix haute, puis clore en « incomplet ».
+        async def announce_and_close(text: str, statut: str, raison: str) -> None:
+            """Clôture automatique, jamais muette : l'agent l'annonce, puis on finalise.
 
-            Le message est prononcé par Piper (CPU), sans LLM. On attend sa fin
-            (`AgentTurnEnd`), borné par `fallback_timeout_s`, avant de clore.
+            Le message est prononcé sans LLM (Piper). On attend sa fin (`AgentTurnEnd`),
+            bornée par `fallback_timeout_s`, avant de clore. Plus aucun tour n'est traité
+            entre-temps. La raison est écrite dans les journaux.
             """
             if fallback["on"]:
                 return
             fallback["on"] = True
-            self._metric_incr("llm_unavailable_total")
-            logger.warning("Session %s : LLM indisponible (%s)", session.id, ev.message)
-            await conn.send_json(
-                {"type": "error", "code": LLM_UNAVAILABLE, "message": "Service indisponible."}
-            )
+            fallback["statut"] = statut
+            logger.info("Session %s : clôture automatique (%s) → %s", session.id, raison, statut)
             if not isinstance(agent, SpeakDirectSession):
+                await say(text)  # repli transcript JSON : rien à attendre
                 await close_after_fallback()
                 return
-            speaking["interrupted"] = False  # le message de secours doit être entendu
-            fallback["text"] = build_service_unavailable(langue)
-            await say(fallback["text"])
+            speaking["interrupted"] = False  # le message de clôture doit être entendu
+            fallback["text"] = text
+            await say(text)
 
             async def deadline() -> None:
                 await asyncio.sleep(self._fallback_timeout_s)
                 await close_after_fallback()
 
             fallback["deadline"] = asyncio.create_task(deadline())
+
+        async def on_llm_unavailable(ev: SpeechError) -> None:
+            """GPU injoignable : prévenir à voix haute, puis clore en « incomplet »."""
+            if fallback["on"]:
+                return
+            self._metric_incr("llm_unavailable_total")
+            logger.warning("Session %s : LLM indisponible (%s)", session.id, ev.message)
+            await conn.send_json(
+                {"type": "error", "code": LLM_UNAVAILABLE, "message": "Service indisponible."}
+            )
+            if not isinstance(agent, SpeakDirectSession):
+                fallback["on"], fallback["statut"] = True, "incomplet"
+                await close_after_fallback()  # sans voix : pas de message à prononcer
+                return
+            await announce_and_close(
+                build_service_unavailable(langue), "incomplet", "LLM indisponible"
+            )
 
         async def from_client() -> None:
             while not done.is_set():
@@ -939,7 +986,8 @@ class RunLiveDialogue:
                     # dès son premier mot. On exige une durée de trames « voisées » (énergie >
                     # seuil) CONSÉCUTIVES = vraie reprise de parole. L'annulation d'écho côté navigateur
                     # évite que la voix de l'agent captée par le micro déclenche un faux barge-in.
-                    if self._barge_in and audible():
+                    # Pas de barge-in pendant un message de clôture : il doit être entendu.
+                    if self._barge_in and audible() and not fallback["on"]:
                         if _rms_pcm16(msg.data) >= self._barge_in_rms:
                             voiced["ms"] += len(msg.data) / (2 * self._replay_sample_rate) * 1000
                         else:
@@ -1094,6 +1142,10 @@ class RunLiveDialogue:
             # formulaire est complet, on le garde, mais en « non_valide » : le médecin n'a
             # pas dit « c'est bon », il ne doit jamais passer pour un dossier validé.
             if phase["v"] == "recap" and not flags["finalized"]:
+                logger.info(
+                    "Session %s : arrêt ou déconnexion pendant le récapitulatif → non_valide",
+                    session.id,
+                )
                 try:
                     await finaliser("non_valide")
                 except Exception as exc:  # noqa: BLE001
