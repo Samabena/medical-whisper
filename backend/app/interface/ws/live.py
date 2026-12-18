@@ -174,6 +174,8 @@ async def live(
         sessions,
         max_user_turns=config.max_user_turns,
         metrics=metrics,
+        turns_per_field=config.turns_per_field,
+        max_recap_turns=config.max_recap_turns,
         speculative_trigger=config.speculative_trigger,
         barge_in=config.barge_in,
         barge_in_rms=config.barge_in_rms_threshold,

@@ -193,11 +193,15 @@ class Settings(BaseSettings):
     session_token_ttl_seconds: int = 60
     # Rétention courte du formulaire final (donnée de santé) avant purge.
     result_retention_seconds: int = 600
-    # Garde-fou anti-boucle : nombre max de tours de parole avant clôture forcée
-    # (« incomplet » en phase collecte ; « non_valide » en phase récap : données
-    # complètes, jamais validées). Relevé à 20 : la conversation continue après complétion pour le
-    # récapitulatif + la validation vocale.
+    # Garde-fou anti-boucle de la collecte : nombre max de tours de parole avant une
+    # clôture « incomplet », annoncée à voix haute.
     max_user_turns: int = 20
+    # Plafond relevé pour les longs formulaires : au moins N tours par champ (0 = fixe).
+    turns_per_field: int = 3
+    # Récapitulatif : le plafond ci-dessus ne s'y applique pas (le médecin doit toujours
+    # pouvoir valider). Seuls N tours CONSÉCUTIFS sans correction ni validation closent
+    # la session (« non_valide »), toujours annoncé à voix haute.
+    max_recap_turns: int = 6
     # Questions de l'agent posées aux pauses (champ incertain, épellation…), une à la fois,
     # « plus tard » = reportée en fin de dictée (LIVE-17.1). 0 = désactivé.
     agent_max_questions: int = 3
