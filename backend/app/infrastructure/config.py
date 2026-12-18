@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # piper_http : serveur Piper distant dans un conteneur dédié (Docker, recommandé).
     tts_backend: Literal["stub", "piper", "piper_http"] = "stub"
     tts_voice_path: str = ""  # chemin du modèle de voix Piper (.onnx) — voix par défaut
+    # Autres serveurs TTS au contrat de piper-server (piper_http) : préfixe de voix → URL.
+    # Ex. TTS_ENGINES='{"chatterbox": "http://127.0.0.1:5100"}' et, au catalogue,
+    # "tts": "chatterbox:femme40" (chatterbox-server/, voix clonée sur GPU).
+    tts_engines: dict[str, str] = {}
     # API-24.1 — Catalogue des voix publiques : identifiant stable → voix du moteur (`tts`,
     # vide = voix par défaut). Surcharge : VOICES='{"awa": {...}}'.
     voices: dict[str, dict] = {
